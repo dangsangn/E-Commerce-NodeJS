@@ -118,9 +118,26 @@ services:
     volumes:
       - ./docker/mysql/slave/my.cnf:/etc/mysql/conf.d/my.cnf
 
+  postgres:
+    image: postgres:18
+    container_name: ecommerce_postgres_lab
+    environment:
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+      POSTGRES_DB: lab
+    ports:
+      - '127.0.0.1:5433:5432' # PostgreSQL của lab chỉ mở trên máy local
+    volumes:
+      - pg_lab_data:/var/lib/postgresql # PG 18+: mount thư mục cha, KHÔNG phải .../data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U lab -d lab']
+      interval: 5s
+      retries: 10
+
 volumes:
   app_node_modules:
   mongo_data:
   redis_data:
   master_data:
   slave_data:
+  pg_lab_data:
