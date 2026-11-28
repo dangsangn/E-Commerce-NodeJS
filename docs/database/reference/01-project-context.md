@@ -56,15 +56,15 @@ Bốn "điểm nóng" mà bạn sẽ gặp lại trong toàn bộ bộ doc này 
 
 ### 1. Thêm PostgreSQL vào docker-compose
 
-Dự án đã có `mongodb`, `redis`, `mysql-master/slave` trong [`docker-compose.yml`](../../../docker-compose.yml). Bạn thêm service mới — **tự viết**, đây là spec:
+Repo đã có service `postgres` dành cho lab trong [`docker-compose.yml`](../../../docker-compose.yml). Làm theo [Lab 01](../labs/01-setup.md) để nạp seed. Nếu cần database riêng để tự thiết kế bản PostgreSQL của dự án, dùng cấu hình sau trên một môi trường riêng:
 
 - image `postgres:18` — cùng bản với DB thực hành ở [labs](../labs/01-setup.md). Chú ý: từ bản 18 volume phải mount vào `/var/lib/postgresql`, không phải `/var/lib/postgresql/data`
-- map port host `5433` → container `5432` (5432 có thể đã bị Postgres cài local chiếm)
+- map một cổng loopback còn trống, ví dụ `127.0.0.1:5434` → container `5432`
 - biến môi trường: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB=ecommerce`
 - volume đặt tên để dữ liệu không mất khi `docker compose down`
 - `healthcheck` dùng `pg_isready -U <user> -d ecommerce`
 
-> **Gợi ý một cái bẫy:** nếu bạn để `POSTGRES_PASSWORD` rỗng, container sẽ khởi động ở chế độ `trust` — ai kết nối cũng vào được, không cần mật khẩu. Tiện khi học, thảm họa khi lộ port. Luôn set mật khẩu, kể cả ở dev.
+> Ở lần khởi tạo volume trống, image yêu cầu mật khẩu hoặc cấu hình xác thực tường minh. Giữ cổng lab trên loopback. [Image PostgreSQL](https://hub.docker.com/_/postgres)
 
 ### 2. Kết nối bằng `psql`
 
@@ -129,7 +129,7 @@ Ba lời cảnh báo thật lòng:
 
 2. **Không phải cứ chuyển sang Postgres là tốt hơn.** Module [Từ document sang quan hệ](../2-data-modeling/01-mongo-to-relational.md) có một phần nói thẳng về việc *khi nào MongoDB là lựa chọn đúng hơn*. Một kỹ sư giỏi biết công cụ mình đang không dùng mạnh ở đâu.
 
-3. **Version matters.** Mọi thứ trong bộ doc này viết và **chạy kiểm chứng trên PostgreSQL 18**; gần như toàn bộ vẫn đúng từ bản 15 trở lên. Vài tính năng tôi dùng (`MERGE`, `generated column` kiểu `STORED`, `nullsnotdistinct` trong UNIQUE) không có ở bản 11–12 cũ. Khi Google, luôn kiểm tra bạn đang đọc doc của version nào — Postgres đổi khá nhiều qua các bản.
+3. **Phiên bản chuẩn của lab là PostgreSQL 18.** Các phiên bản trước có thể cho plan khác hoặc thiếu tính năng, ví dụ B-tree skip scan của PG18. Khi tra cứu, mở tài liệu đúng major version đang chạy.
 
 ---
 

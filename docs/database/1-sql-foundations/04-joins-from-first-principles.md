@@ -651,6 +651,18 @@ SELECT count(*) FROM orders o JOIN shops s ON s.id = o.shop_id;
 
 Rồi `EXPLAIN` cả hai phiên bản (`JOIN ... ON` và `CROSS JOIN ... WHERE`). Chúng có **cùng** kế hoạch không? Nếu có, điều đó nói lên gì về optimizer?
 
+<details><summary>Đáp án</summary>
+
+Tích Descartes cho **60.000.000** cặp. INNER JOIN cho **300.000** hàng vì mỗi đơn khớp đúng một shop qua FK bắt buộc. Câu sau tương đương INNER JOIN và PostgreSQL có thể chọn cùng plan:
+
+```sql
+EXPLAIN SELECT count(*)
+FROM orders o CROSS JOIN shops s
+WHERE s.id = o.shop_id;
+```
+
+</details>
+
 ### Bài 2 — Tự tạo bug ON/WHERE ⭐
 
 ```sql
@@ -668,6 +680,20 @@ Chênh bao nhiêu? **Giải thích bằng thứ tự bước ② và ③** ở [
 
 Rồi viết câu trả lời cho: *"Liệt kê mọi sản phẩm, kèm số review từ 4 sao trở lên (0 nếu không có)"*. Chú ý: `count` phải ra **0**, không phải `NULL`.
 
+<details><summary>Đáp án</summary>
+
+Bản a trả **44.000**, bản b trả **32.000**. Bước ② của a giữ 12.000 sản phẩm không có review đủ điểm. Với b, các dòng bổ sung `NULL` và các review dưới 4 sao bị loại ở bước ③. Để đếm đúng, giữ điều kiện điểm trong `ON` và đếm khóa của review:
+
+```sql
+SELECT p.id, count(r.id) AS so_review
+FROM products p
+LEFT JOIN reviews r ON r.product_id = p.id AND r.rating >= 4
+GROUP BY p.id
+ORDER BY p.id;
+```
+
+</details>
+
 ### Bài 3 — Tự tạo bug fan-out ⭐⭐
 
 ```sql
@@ -683,6 +709,21 @@ Bước 4 là bước quan trọng nhất — nó cho bạn **quy luật** của
 
 > Bài này là bài giá trị nhất module. Fan-out là bug mà kỹ sư nhiều năm kinh nghiệm vẫn mắc, vì nó không báo lỗi.
 
+<details><summary>Đáp án</summary>
+
+Mỗi dòng bán của sản phẩm 1 khớp cả **4** review, nên tổng sai gấp 4. Tính tổng chỉ trên các dòng bán để kiểm tra:
+
+```sql
+SELECT sum(oi.line_total) AS doanh_thu
+FROM skus s
+JOIN order_items oi ON oi.sku_id = s.id
+WHERE s.product_id = 1;
+```
+
+Bốn mẫu ở [mục 5](#5-bẫy-2--fan-out-khi-join-nhân-bản-dữ-liệu) tách phép tính theo từng quan hệ con. So các bản với cùng phạm vi `p.id = 1`. Đọc số hàng trung gian và thời gian thực đo. `sum(DISTINCT line_total)` có thể bỏ mất hai dòng bán hợp lệ tình cờ cùng số tiền.
+
+</details>
+
 ### Bài 4 — Semi-join vs anti-join
 
 Viết **ba** cách cho mỗi câu, rồi `EXPLAIN (ANALYZE)` so sánh:
@@ -694,16 +735,32 @@ Viết **ba** cách cho mỗi câu, rồi `EXPLAIN (ANALYZE)` so sánh:
 
 Với câu 2 và 3, thử cả `NOT IN` — nó có cho kết quả đúng không? Vì sao? (Nhớ `SET work_mem = '16MB';` trước khi chạy `NOT IN` với subquery — với mặc định 4 MB, cả câu ② lẫn câu ③ đều chạy từ một tới nhiều phút. Xem [module 03 mục 5](./03-null-and-three-valued-logic.md#5-cái-bẫy-not-in).)
 
+<details><summary>Đáp án</summary>
+
 **Đáp án để tự chấm:** ① 16.000 · ② 4.000 · ③ **0** · ④ **8**. Nếu `NOT IN` cho bạn **0** ở câu ② → bạn vừa tái hiện đúng cái bẫy.
 
 > Câu ③ ra 0 là đúng: trên DB thực hành, khách nào cũng có đúng 6 đơn. `NOT IN (SELECT customer_id FROM orders)` cũng ra 0 — nhưng ở đây là 0 **thật**, vì `orders.customer_id` là `NOT NULL`. Hai con số 0 giống nhau, hai lý do khác nhau. Câu ④ ra 8 vì mọi đơn hủy dồn vào đúng 8 shop.
+
+Giá trị tham chiếu theo thứ tự là **16.000**, **4.000**, **0**, **8**. Với câu 1 dùng `EXISTS`, `IN` trên tập SKU đã bán hoặc `JOIN` rồi `DISTINCT p.id`. Với câu 2 dùng `NOT EXISTS`, `LEFT JOIN` vào tập đã bán rồi `IS NULL`, hoặc `EXCEPT`. Với câu 3 có thể thay `EXCEPT` bằng `NOT IN (SELECT customer_id FROM orders)` vì cột đó `NOT NULL`. Câu 4 dùng `EXISTS`, `IN` hoặc `JOIN` rồi `DISTINCT s.id`, cùng điều kiện `status = 'cancelled'`.
+
+Gợi ý SQL cho câu 2. `NOT IN` trực tiếp trên `order_items.sku_id` có thể bị `NULL` làm sai kết quả. `JOIN` trước tạo tập ID sản phẩm đã bán, và `skus.product_id` là `NOT NULL`.
+
+```sql
+SELECT p.id FROM products p
+WHERE p.id NOT IN (
+    SELECT s.product_id
+    FROM skus s JOIN order_items oi ON oi.sku_id = s.id
+);
+```
+
+</details>
 
 ### Bài 5 — Tám câu hỏi nghiệp vụ
 
 Viết SQL, và với mỗi câu tự hỏi *"có fan-out không?"*:
 
 1. Mỗi shop có bao nhiêu sản phẩm đang bán (`status = 'published'`, chưa xóa)?
-2. Top 10 sản phẩm doanh thu cao nhất, kèm tên shop và tên danh mục
+2. Top 10 sản phẩm doanh thu cao nhất (đơn `delivered`), kèm tên shop và tên danh mục
 3. Sản phẩm có review nhưng **chưa bao giờ** được bán
 4. Khách hàng đã mua ở **nhiều hơn 3 shop** khác nhau
 5. Mỗi danh mục: số sản phẩm, số SKU, tồn kho tổng — **một câu, không fan-out**
@@ -713,10 +770,10 @@ Viết SQL, và với mỗi câu tự hỏi *"có fan-out không?"*:
 
 Câu 5 và 7 là hai câu khó nhất. Câu 7 đặc biệt đáng suy nghĩ: *"mọi SKU đều hết"* diễn đạt thế nào bằng `NOT EXISTS`?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 1. **200** hàng nếu giữ cả shop không có sản phẩm nào đang bán (10 shop, đếm ra 0) — `LEFT JOIN` và điều kiện lọc sản phẩm nằm ở `ON`; **190** hàng nếu dùng `INNER JOIN`. Tổng cộng **15.791** sản phẩm.
-2. Đứng đầu là sản phẩm **4991**, doanh thu **743.562.000**; hạng 10 là sản phẩm **7415**, **698.470.000**. Doanh thu tính từ `order_items.line_total` (giá snapshot).
+2. Đứng đầu là sản phẩm **10761**, doanh thu **607.050.000**. Hạng 10 là sản phẩm **14565**, **590.340.000**. Doanh thu tính từ `order_items.line_total` (giá snapshot).
 3. **4.000** — sản phẩm nào cũng có review, nên đây chính là tập sản phẩm chưa bán.
 4. **0** — quirk của DB thực hành: mỗi khách chỉ mua ở **một** shop. Kiểm bằng `max(count(DISTINCT shop_id))` theo khách.
 5. 12 danh mục; cộng ba cột lại phải ra **20.000** sản phẩm · **50.000** SKU · **11.497.924** tồn kho. Nếu tổng SKU hay tồn kho lớn hơn, bạn vừa bị fan-out.
@@ -734,6 +791,29 @@ Với câu ở bài 5 số 2, chạy `EXPLAIN (ANALYZE, BUFFERS)` và trả lờ
 - Node nào tốn thời gian nhất (nhớ nhân với `loops`)?
 - Thử `SET enable_hashjoin = off` → nó đổi sang gì, nhanh hay chậm hơn?
 - `rows` dự đoán có lệch nhiều so với `rows` thực tế không?
+
+<details><summary>Đáp án</summary>
+
+Ví dụ cho bài 5 câu 2, dùng số tiền đã ghi trên dòng đơn. Chạy plan này lần lượt với cấu hình mặc định và với `enable_hashjoin = off`, rồi `RESET enable_hashjoin`.
+
+```sql
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT p.id, p.name, sh.name AS shop, c.name AS category,
+       sum(oi.line_total) AS doanh_thu
+FROM order_items oi
+JOIN orders o ON o.id = oi.order_id AND o.status = 'delivered'
+JOIN skus s ON s.id = oi.sku_id
+JOIN products p ON p.id = s.product_id
+JOIN shops sh ON sh.id = p.shop_id
+JOIN categories c ON c.id = p.category_id
+GROUP BY p.id, sh.name, c.name
+ORDER BY doanh_thu DESC, p.id
+LIMIT 10;
+```
+
+Mỗi node nêu loại JOIN thực tế. Với một node lặp nhiều lần, `actual time` và `actual rows` được lấy trung bình mỗi vòng. So thời gian đầu ra nhân `loops` để tìm đoạn đắt, nhớ rằng thời gian của node cha gồm thời gian của node con. Dùng `Execution Time` của cả plan để so nhanh chậm và so `rows` ước lượng với `actual rows` trên cùng node.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

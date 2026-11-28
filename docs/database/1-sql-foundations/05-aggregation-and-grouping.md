@@ -404,7 +404,7 @@ SELECT shop_id, count(*) FROM orders WHERE shop_id = 99999 GROUP BY shop_id;
 
 Câu 4 trả về **bao nhiêu hàng**? Giải thích sự khác biệt với câu 3.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Câu 1: `0` · câu 2: `NULL` · câu 3: **một hàng** `0 | NULL` · câu 4: **0 hàng**. Gợi ý: câu 3 không có `GROUP BY` nên cả bảng (rỗng) là một nhóm; câu 4 có `GROUP BY` nên "không có hàng nào → không có nhóm nào".
 
@@ -417,6 +417,25 @@ Sửa cho chạy được, bằng **ba** cách khác nhau (mục 3), và nói r�
 ```sql
 SELECT shop_id, status, count(*) FROM orders GROUP BY shop_id;
 ```
+
+<details><summary>Đáp án</summary>
+
+Câu gốc lỗi vì mỗi shop có thể có nhiều `status`. Ba bản chạy được trả lời ba câu hỏi khác nhau:
+
+```sql
+-- Mỗi shop có tổng cộng bao nhiêu đơn?
+SELECT shop_id, count(*) FROM orders GROUP BY shop_id;
+
+-- Mỗi shop có bao nhiêu đơn theo từng trạng thái?
+SELECT shop_id, status, count(*) FROM orders GROUP BY shop_id, status;
+
+-- Mỗi shop có bao nhiêu đơn và bao nhiêu đơn đã giao?
+SELECT shop_id, count(*) AS so_don,
+       count(*) FILTER (WHERE status = 'delivered') AS da_giao
+FROM orders GROUP BY shop_id;
+```
+
+</details>
 
 ### Bài 3 — Bảng điều khiển shop ⭐
 
@@ -443,12 +462,12 @@ Yêu cầu: **một lần quét bảng**, không subquery lặp lại, xử lý 
 >
 > Shop 999 phải **xuất hiện** trong kết quả. Nếu nó biến mất, bạn đã bắt đầu từ `orders` hoặc dùng `JOIN` thay cho `LEFT JOIN`.
 
-<details><summary>Đáp số (shop 1, 2 và shop 999 tạm thời)</summary>
+<details><summary>Đáp án (shop 1, 2 và shop 999 tạm thời)</summary>
 
 | shop | tổng đơn | đã giao | đang giao | đã hủy | doanh thu thực | TB làm tròn | trung vị | tỷ lệ hủy | số khách | đơn gần nhất |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 1.500 | 0 | 0 | 1.500 | `NULL` | 5.065.985 | 5.388.000 | 100,00 | 250 | `days_ago` = 0 |
-| 2 | 1.500 | 1.211 | 0 | 0 | 24.646.241.000,00 | 20.340.600 | 20.683.000 | 0,00 | 250 | `days_ago` = 0 |
+| 1 | 1.500 | 0 | 0 | 1.500 | `NULL` | 4.581.239 | 4.166.000 | 100,00 | 250 | `days_ago` = 0 |
+| 2 | 1.500 | 1.211 | 0 | 0 | 23.294.974.000,00 | 19.261.247 | 19.359.000 | 0,00 | 250 | `days_ago` = 0 |
 | 999 | **0** | 0 | 0 | 0 | `NULL` | `NULL` | `NULL` | `NULL` | 0 | `NULL` |
 
 Gợi ý: `FROM shops s LEFT JOIN orders o`, và đếm tổng đơn bằng `count(o.id)` chứ **không** phải `count(*)` — với shop 999, `count(*)` ra **1** (một hàng toàn `NULL` do `LEFT JOIN` sinh ra). Shop 1 hủy 100% là một [đặc điểm của seed](../labs/README.md#đặc-điểm-dữ-liệu-cần-biết), không phải lỗi của bạn.
@@ -464,18 +483,24 @@ Gợi ý: `FROM shops s LEFT JOIN orders o`, và đếm tổng đơn bằng `cou
 -- d) So sánh kết quả b và c — có khác nhau về độ chính xác không?
 ```
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Toàn sàn: a) **0** · b) **4.0000000000000000** · c) **4.00000000000000000000** (nếu viết `count(...)::numeric / count(*) * 100`). Cùng giá trị 4%, chỉ khác số chữ số thập phân mà `numeric` giữ lại — phụ thuộc vào thứ tự phép tính, không phải độ chính xác thật. Chốt bằng `round(..., 2)`.
+
+```sql
+SELECT round(100.0 * count(*) FILTER (WHERE status = 'cancelled')
+             / nullif(count(*), 0), 2) AS ty_le_huy
+FROM orders;
+```
 
 </details>
 
 ### Bài 5 — ROLLUP
 
-Viết báo cáo doanh thu 90 ngày gần nhất **tính tới đơn mới nhất** (không dùng `now()` — ngày tuyệt đối phụ thuộc lúc bạn seed; lọc `placed_at > (SELECT max(placed_at) FROM orders) - interval '90 days'`), có cả chi tiết và tổng:
+Viết báo cáo **tổng giá trị đơn ở mọi trạng thái** trong 90 ngày tính tới đơn mới nhất. Dùng thành phố của khách và lọc `placed_at > (SELECT max(placed_at) FROM orders) - interval '90 days'`. Báo cáo có cả chi tiết và tổng:
 
 ```
-thành phố | trạng thái | số đơn | doanh thu
+thành phố | trạng thái | số đơn | tổng giá trị đơn
 Hà Nội    | delivered  |    ... |       ...
 Hà Nội    | cancelled  |    ... |       ...
 Hà Nội    | TỔNG       |    ... |       ...
@@ -487,9 +512,9 @@ Dùng `GROUPING()` để hiện chữ "TỔNG"/"TẤT CẢ" thay vì `NULL`.
 
 Rồi so `EXPLAIN (ANALYZE)` với cách viết 3 query `UNION ALL`. Chênh bao nhiêu?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-Dòng `TẤT CẢ | TỔNG`: **49.359** đơn · **655.114.522.000,00** (tính mọi trạng thái). Dòng `TP.HCM | TỔNG`: **9.862** đơn; `TP.HCM | cancelled`: **1.959**. Khách chưa khai thành phố tạo thêm một nhóm `city = NULL` riêng (5.035 đơn) — dùng `GROUPING()` để không nhầm nó với dòng tổng. Thời gian: bản `UNION ALL` quét và JOIN 3 lần; trên máy kiểm chứng nó chậm hơn **khoảng 1,5 lần**. Con số cụ thể tùy máy — hãy ghi số của bạn.
+Dòng `TẤT CẢ | TỔNG`: **49.359** đơn · **654.981.587.000,00** (tính mọi trạng thái). Dòng `TP.HCM | TỔNG`: **9.862** đơn; `TP.HCM | cancelled`: **1.959**. Khách chưa khai thành phố tạo thêm một nhóm `city = NULL` riêng (5.035 đơn) — dùng `GROUPING()` để không nhầm nó với dòng tổng. Thời gian: bản `UNION ALL` quét và JOIN 3 lần; trên máy kiểm chứng nó chậm hơn **khoảng 1,5 lần**. Con số cụ thể tùy máy — hãy ghi số của bạn.
 
 </details>
 
@@ -514,7 +539,7 @@ Ba câu hỏi:
 2. `so_san_pham` sai gấp mấy lần, và con số đó phụ thuộc vào gì?
 3. Sửa lại để cả ba cột đều đúng
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 | danh mục | `so_san_pham` sai → đúng | `tong_ton_kho` sai → đúng | `diem_tb` |
 | --- | --- | --- | --- |
@@ -524,6 +549,30 @@ Ba câu hỏi:
 1. `so_san_pham` và `tong_ton_kho` sai; `diem_tb` ra đúng.
 2. `so_san_pham` sai gấp **(số SKU) × (số review)** của mỗi sản phẩm: mỗi sản phẩm có 4 review, danh mục 1 có 1 SKU/sản phẩm (×4), danh mục 2 có 2 (×8). `tong_ton_kho` sai gấp đúng **số review** (×4).
 3. `diem_tb` đúng **nhờ may mắn của dữ liệu**: mỗi review bị nhân bản theo số SKU, nhưng trong DB thực hành mọi sản phẩm cùng danh mục có cùng số SKU, nên trọng số đều nhau. Với dữ liệu thật, nó cũng sai. Sửa: gom `skus/inventories` và `reviews` thành hai subquery theo `product_id` (hoặc theo danh mục) **trước**, rồi mới JOIN.
+
+```sql
+WITH product_counts AS (
+    SELECT category_id, count(*) AS so_san_pham
+    FROM products GROUP BY category_id
+), inventory_totals AS (
+    SELECT p.category_id, sum(i.stock_on_hand) AS tong_ton_kho
+    FROM products p
+    JOIN skus s ON s.product_id = p.id
+    JOIN inventories i ON i.sku_id = s.id
+    GROUP BY p.category_id
+), ratings AS (
+    SELECT p.category_id, avg(r.rating) AS diem_tb
+    FROM products p JOIN reviews r ON r.product_id = p.id
+    GROUP BY p.category_id
+)
+SELECT c.id, c.name, coalesce(p.so_san_pham, 0) AS so_san_pham,
+       coalesce(i.tong_ton_kho, 0) AS tong_ton_kho, r.diem_tb
+FROM categories c
+LEFT JOIN product_counts p ON p.category_id = c.id
+LEFT JOIN inventory_totals i ON i.category_id = c.id
+LEFT JOIN ratings r ON r.category_id = c.id
+ORDER BY c.id;
+```
 
 </details>
 

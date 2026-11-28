@@ -7,10 +7,7 @@
 | # | Module | Nội dung cốt lõi | |
 | --- | --- | --- | :---: |
 | 01 | [**Index và EXPLAIN**](./01-indexing-and-explain.md) ⭐ | Leftmost prefix · thứ tự cột · partial/expression/covering · đọc plan | ✅ |
-| 02 | Phương pháp tuning | USE/RED · đo trước khi sửa · một thay đổi một lần | 📝 |
-| 03 | Anti-pattern hiệu năng | N+1 · `SELECT *` · OFFSET sâu · hàm bọc cột · index thừa | 📝 |
-| 04 | Benchmark đúng cách | pgbench · dữ liệu thật · đọc kết quả · bẫy đo sai | 📝 |
-| 05 | Connection pooling sâu | PgBouncer · 3 chế độ · cạm bẫy với advisory lock | 📝 |
+| 02 | [Đo workload và tìm nút thắt](./02-measuring-workloads.md) | USE/RED · anti-pattern · pgbench · PgBouncer | ✅ |
 
 ## Nguyên tắc xuyên suốt track này
 

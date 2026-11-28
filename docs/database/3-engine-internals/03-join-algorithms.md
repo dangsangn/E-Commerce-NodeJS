@@ -382,7 +382,19 @@ SELECT count(*) FROM reviews r JOIN orders o ON o.customer_id = r.customer_id
  AND o.placed_at::date = r.created_at::date;
 ```
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** câu (a) phải cho bạn một câu hỏi thú vị: `orders.customer_id` **không có index**, vậy planner làm gì? Ở câu (e), hãy xác định điều kiện nào là `Hash Cond` và điều kiện nào bị đẩy xuống `Join Filter`. Ghi lại **số câu đoán đúng / 5**, cộng dồn với [bài 1 module 02](./02-planner-and-statistics.md#11-bài-tập).
+
+- **a.** Nested Loop phù hợp khi một bên có tối đa một khách qua PK. Phía `orders` có thể dùng node quét với `customer_id = 42`.
+- **b.** Hash Join thuận lợi vì có thể dựng hash từ bảng shop nhỏ.
+- **c.** Merge Join hoặc Nested Loop có thể tận dụng thứ tự của hai PK cùng LIMIT.
+- **d.** Hash Join là ứng viên khi đọc hết hai bảng.
+- **e.** Cả hai phép bằng có thể là `Hash Cond`, kể cả phép so sánh ngày đã ép kiểu.
+
+Đối chiếu các dự đoán với plan thực tế.
+
+</details>
 
 ### Bài 2 — Tự dựng vách đá NOT IN, rồi đo độ cao ⭐⭐
 
@@ -391,7 +403,13 @@ SELECT count(*) FROM reviews r JOIN orders o ON o.customer_id = r.customer_id
 3. Với `work_mem` nằm **giữa** hai ngưỡng: câu `NOT IN` trên `order_items` dùng plan gì, và trên `oi_big` dùng plan gì?
 4. Viết một đoạn 5 câu giải thích cho một đồng nghiệp chưa đọc module này: vì sao câu `NOT IN` "đang chạy tốt" có thể hỏng khi dữ liệu tăng, và cách viết nào miễn nhiễm.
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** ở ② ngưỡng phải tăng **khoảng gấp đôi**. Trên máy kiểm chứng: bảng gốc chuyển sang `hashed` trong khoảng **10–12 MB**, bảng gấp đôi trong khoảng **22–24 MB**. Ở ③, bảng gốc là `hashed`, bảng lớn thì không.
+
+Khi subquery đủ nhỏ, planner có thể băm nó và tra từng khóa nhanh. Vượt ngưỡng bộ nhớ, plan có thể chuyển sang subplan không băm, và việc kiểm tra nhiều lần tốn hơn rõ rệt. Nhân đôi dữ liệu làm tăng kích thước ước lượng của subplan. Với mức bộ nhớ giữa hai ngưỡng, bản gốc có thể băm còn bản lớn thì không. Viết `NOT EXISTS` có tương quan theo khóa để planner có thể chọn anti-join và để khóa NULL ở phía trong không đầu độc kết quả.
+
+</details>
 
 ### Bài 3 — Nested Loop tốt và Nested Loop xấu
 
@@ -399,7 +417,22 @@ SELECT count(*) FROM reviews r JOIN orders o ON o.customer_id = r.customer_id
 2. Viết một câu mà khi bị ép Nested Loop thì chậm ít nhất **50 lần** so với plan tự chọn. Giải thích bằng `loops` và `Rows Removed by Join Filter`.
 3. Tạo index `CREATE INDEX oi_order_id ON order_items (order_id);`, chạy lại câu ở ②. Nested Loop bị ép bây giờ chậm hay nhanh hơn plan tự chọn? Planner có tự đổi lựa chọn không? Nhớ `DROP INDEX oi_order_id;` sau khi xong: DB thực hành cố tình thiếu index này.
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** ở ③, planner phải **tự** chọn Nested Loop với `Index Scan using oi_order_id` bên trong. Trên máy kiểm chứng, câu 20 đơn chạy **~0,09 ms**, so với ~67 ms của Hash Join không index và ~1.280 ms của Nested Loop không index. Một index đổi thứ tự thắng thua của cả ba thuật toán.
+
+Giữ nguyên phép JOIN và thay độ chọn lọc để đo đúng tác động:
+
+```sql
+SELECT o.id, oi.id AS item_id
+FROM orders o
+JOIN order_items oi ON oi.order_id = o.id
+WHERE o.id BETWEEN 1 AND 20;
+```
+
+Với một khóa ngoài nhỏ và index phía trong, Nested Loop có thể chỉ thực hiện vài lượt dò. Với cùng câu và phía trong chưa có index, Nested Loop bị ép có thể xét lại gần hết đầu vào cho mỗi đơn. Đọc `loops`, số hàng bị loại và xem có node `Materialize` hay không. So thời gian và tỷ lệ thực đo thay vì giả định tỷ lệ đã cho trong đề.
+
+</details>
 
 ### Bài 4 — Phòng thí nghiệm planner (khởi đầu Dự án 3) ⭐⭐⭐
 
@@ -412,7 +445,13 @@ Với mỗi biến thể, nộp:
 - một đoạn giải thích **vì sao** planner chọn thuật toán đó, dẫn ra con số `rows` và `cost` cụ thể trong plan
 - thời gian khi ép hai thuật toán còn lại, đo theo [quy trình ở mục 9](#9-đo-cho-đúng--cái-bẫy-của-cache-lạnh)
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** trong cả ba biến thể, thuật toán planner tự chọn phải nhanh nhất hoặc hòa (chênh dưới 20%). Nếu có biến thể planner chọn **sai** rõ rệt, đó không phải thất bại. Đó là phát hiện đáng giá nhất của bài: hãy truy về nguyên nhân bằng [module 02 mục 7](./02-planner-and-statistics.md#7-bốn-nguyên-nhân-ước-lượng-sai).
+
+Giữ một phép ghép theo `o.id = oi.order_id`. Thử (1) dải ID rất nhỏ và index phía trong, (2) bỏ giới hạn và bỏ index FK trên bản sao, (3) phục hồi index FK và yêu cầu đầu ra theo `o.id` trên tập đủ lớn. Ba cấu hình lần lượt tạo điều kiện thuận lợi cho Nested Loop, Hash Join và Merge Join. Dùng `EXPLAIN` để kiểm tra từng lựa chọn tự nhiên, rồi điều chỉnh dải hoặc thứ tự nếu cần. So cùng kết quả chuẩn trong từng biến thể khi đo hai thuật toán đối chứng.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

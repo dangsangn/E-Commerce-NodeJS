@@ -226,7 +226,7 @@ HAVING sum(o.total_amount) > 1000000000
 ORDER BY revenue DESC;
 ```
 
-→ **Phải thấy:** 48 shop, đứng đầu là `Shop 74` với 91 đơn. · *(30 ngày tính tới **đơn mới nhất**, không tới `now()`: ngày tuyệt đối trong DB thực hành phụ thuộc lúc bạn seed. Ở production bạn sẽ dùng `now()`.)*
+→ **Phải thấy:** 50 shop. Đứng đầu là `Shop 74` với 91 đơn và **1.871.124.000** doanh thu. Thử bỏ điều kiện `HAVING` để thấy ngưỡng làm thay đổi số nhóm. Bài dùng đơn mới nhất làm mốc, còn báo cáo thật có thể lấy mốc chốt sổ hoặc thời điểm hiện tại.
 
 **Luật vàng:** mọi cột trong `SELECT` phải hoặc (a) nằm trong `GROUP BY`, hoặc (b) nằm trong hàm aggregate — với **một** ngoại lệ ngay dưới đây.
 
@@ -833,6 +833,27 @@ Bốn câu bắt buộc phải có:
 
 Field nào trong code mà DB thực hành không có (ảnh, `view_count`, `updated_at`...), ghi chú lại và bỏ qua. Danh sách field bị bỏ chính là danh sách cột bạn sẽ thêm khi thiết kế schema thật ở [Track 2](../2-data-modeling/).
 
+<details><summary>Đáp án</summary>
+
+Đáp án mẫu có thể chọn 10 phép dịch sau. Đối chiếu field thực tế của từng repository với schema lab.
+
+| Thao tác | SQL hoặc quan hệ chính |
+| --- | --- |
+| Tìm sản phẩm | `products` lọc `status = 'published'`, `deleted_at IS NULL` và `EXISTS (SELECT 1 FROM skus WHERE product_id = p.id AND price BETWEEN 100000 AND 500000)`, sắp theo `created_at DESC, id DESC`, `LIMIT 20`. |
+| Sản phẩm đã đăng của shop | `products JOIN shops ON shops.id = products.shop_id`, lọc `shop_id`, trạng thái và xóa mềm. |
+| Giỏ hàng | `gio_hang_dong` nối `skus` theo `sku_id`, `products` theo `product_id` và `inventories` theo `sku_id`, lọc chủ giỏ. |
+| Chi tiết đơn | `orders` nối `customers`, `shops`, `order_items` theo FK, dùng đơn giá đã ghi ở dòng đơn. |
+| Tìm SKU | `SELECT * FROM skus WHERE id = 1`. |
+| Kiểm tra tồn | `SELECT stock_on_hand - stock_reserved FROM inventories WHERE sku_id = 1`. |
+| Sản phẩm theo danh mục | `SELECT id, name FROM products WHERE category_id = 1 AND status = 'published' AND deleted_at IS NULL ORDER BY id LIMIT 20`. |
+| Đơn của khách | `SELECT * FROM orders WHERE customer_id = 1 ORDER BY placed_at DESC, id DESC LIMIT 20`. |
+| Review sản phẩm | `SELECT * FROM reviews WHERE product_id = 1 ORDER BY created_at DESC, id DESC LIMIT 20`. |
+| Thông tin shop | `SELECT id, name, city FROM shops WHERE slug = 'shop-1'`. |
+
+Đề yêu cầu số đo riêng cho từng câu. Ghi node truy cập chính và số hàng thực tế của từng lần chạy. Chỉ báo cáo các trường tồn tại trong schema lab.
+
+</details>
+
 ### Bài 2 — Mười câu hỏi báo cáo
 
 Viết SQL trả lời. Đây là những câu business **sẽ** hỏi bạn. "Gần nhất" luôn tính tới **đơn mới nhất** (`days_ago` như [dự án 10](./10-project-50-queries.md#2-luật-chơi)), không tới `now()`:
@@ -850,7 +871,7 @@ Viết SQL trả lời. Đây là những câu business **sẽ** hỏi bạn. "G
 
 Với mỗi câu, tự hỏi: **query này cần index gì?** Rồi kiểm bằng `EXPLAIN`.
 
-<details><summary>Đáp số (các câu có số cố định)</summary>
+<details><summary>Đáp án (các câu có số cố định)</summary>
 
 | Câu | Đáp số |
 | --- | --- |
@@ -861,7 +882,7 @@ Với mỗi câu, tự hỏi: **query này cần index gì?** Rồi kiểm bằn
 | 8 | **4.461** khách |
 | 10 | **96,00%** (48.000 / 50.000) |
 
-Câu 2, 3 có rất nhiều hòa; câu 5, 9 phụ thuộc ngày tuyệt đối — không có số chung.
+Ở câu 2, 3 hãy ghi luật hòa và thử đổi sang cách xếp hạng giữ nguyên nhóm hòa. Ở câu 5, 9 hãy ghi múi giờ dùng để gom nhóm.
 
 </details>
 
@@ -887,9 +908,41 @@ GROUP BY p.id, p.name;
 
 Bài này dạy bạn nhận ra fan-out **bằng mắt** — nhìn thấy hai `JOIN` tới hai bảng con là báo động đỏ ngay.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-Sản phẩm 2: câu sai cho `revenue` **672.392.000,00**, `review_count` **208**. Đúng: doanh thu **168.098.000,00** (52 dòng đơn hàng qua 3 SKU), **4** review. `revenue` sai **gấp 4** = số review; `review_count` sai **gấp 52** = số dòng đơn hàng. `count(DISTINCT r.id)` sửa được `review_count` nhưng **không** sửa được `sum(oi.line_total)` — không có "sum distinct theo dòng" an toàn.
+Sản phẩm 2: câu sai cho `revenue` **921.480.000,00**, `review_count` **224**. Đúng: tổng giá trị dòng đơn **230.370.000,00** (56 dòng đơn hàng qua 3 SKU), **4** review. `revenue` sai **gấp 4** = số review; `review_count` sai **gấp 56** = số dòng đơn hàng. `count(DISTINCT r.id)` sửa được `review_count` nhưng **không** sửa được `sum(oi.line_total)` — không có "sum distinct theo dòng" an toàn.
+
+Gợi ý hai câu sửa được cả hai cột. Mỗi nhánh tính một chỉ số trên các hàng gốc của nó.
+
+```sql
+WITH revenue_per_product AS (
+    SELECT s.product_id, sum(oi.line_total) AS revenue
+    FROM skus s JOIN order_items oi ON oi.sku_id = s.id
+    GROUP BY s.product_id
+), reviews_per_product AS (
+    SELECT product_id, count(*) AS review_count
+    FROM reviews GROUP BY product_id
+)
+SELECT p.id, p.name, coalesce(s.revenue, 0) AS revenue,
+       coalesce(r.review_count, 0) AS review_count
+FROM products p
+LEFT JOIN revenue_per_product s ON s.product_id = p.id
+LEFT JOIN reviews_per_product r ON r.product_id = p.id;
+
+SELECT p.id, p.name, coalesce(s.revenue, 0) AS revenue, r.review_count
+FROM products p
+CROSS JOIN LATERAL (
+    SELECT sum(oi.line_total) AS revenue
+    FROM skus s JOIN order_items oi ON oi.sku_id = s.id
+    WHERE s.product_id = p.id
+) s
+CROSS JOIN LATERAL (
+    SELECT count(*) AS review_count FROM reviews WHERE product_id = p.id
+) r
+WHERE p.id = 2;
+```
+
+Hai mẫu giữ cả sản phẩm chưa có lượt bán hoặc review. Khi so plan cho sản phẩm 2, thêm cùng `WHERE p.id = 2` vào bản CTE và bản gốc.
 
 </details>
 
@@ -907,7 +960,7 @@ Hoặc một script Node ngắn với `Promise.all`.
 
 Rồi `TRUNCATE gio_hang_dong;` và thử lại với cách **sai** (`SELECT` rồi `INSERT`/`UPDATE`, ví dụ trong một khối `DO` như [module 08 bài 6](./08-dml-and-upsert.md#bài-6--chia-lô)) và xem kết quả sai thế nào. Bạn sẽ thấy `so_luong` < 20, hoặc lỗi unique. **Đây là bài chuẩn bị cho module [Transaction và concurrency](../4-transactions/01-transactions-and-concurrency.md).**
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Cách đúng: **1** dòng, `so_luong = 20`. Máy kiểm chứng với cách sai (`SELECT` → chờ 50 ms → `INSERT` hoặc `UPDATE`): **19** trong 20 phiên lỗi `duplicate key`, chỉ còn `so_luong = 1`. Con số của bạn sẽ khác tùy độ trễ, nhưng gần như không bao giờ là 20.
 
@@ -924,6 +977,14 @@ Keyset chỉ thắng khi có index khớp `ORDER BY`. Đo **hai lượt**: trư�
 
 Nộp bảng: `trang | offset (ms) | keyset (ms)` cho cả hai lượt. Chênh lệch ở trang 1000 là con số bạn cần nhớ — và việc lượt không index gần như không chênh là bài học thứ hai.
 
+<details><summary>Đáp án</summary>
+
+Trang đầu dùng `ORDER BY placed_at DESC, id DESC LIMIT n`. Trang tiếp dùng mốc cuối trang hiện tại, thêm `WHERE (placed_at, id) < ($1::timestamptz, $2::bigint)` và giữ nguyên thứ tự. Trang trước dùng mốc đầu trang, điều kiện `>`, sắp tăng dần và đảo kết quả sau `LIMIT`. Mã hóa cả hai giá trị thành một cursor base64url và kiểm tra hai trường khi giải mã. Nếu truyền timestamp qua JavaScript, giữ đủ độ chính xác của giá trị gốc.
+
+Đo với cùng kích thước trang và cùng mốc. Với 20 hàng một trang, bản OFFSET bỏ lần lượt 0, 1.980 và 19.980 hàng. Dùng thông tin ở `Index Cond` và hàng index trả về để giải thích chênh lệch. Base64url là định dạng truyền cursor.
+
+</details>
+
 ### Bài 6 — Cây bình luận
 
 Dùng bảng `binh_luan` ở [mục 7](#7-cte-và-with-recursive-cho-cây-bình-luận) (bảng `TEMP` mất khi bạn thoát `psql` — tạo lại nếu cần).
@@ -937,7 +998,7 @@ Dùng bảng `binh_luan` ở [mục 7](#7-cte-và-with-recursive-cho-cây-bình-
 
 Sau đó viết constraint hoặc trigger để **ngăn** vòng xuất hiện ngay từ đầu. (Gợi ý: với cây 2 tầng thì cột `depth` + `CHECK` là đủ — module [Workshop thiết kế schema](../2-data-modeling/05-schema-design-workshop.md) mục 6 có gợi ý.)
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 1. Thứ tự: bình luận **1 → 2 → 3 → 6 → 4 → 5** (6 hàng).
 2. Tổ tiên của 3: **2 → 1**.
@@ -956,19 +1017,25 @@ Rồi so sánh **ba** cách bằng `EXPLAIN (ANALYZE, BUFFERS)`:
 
 Đo cả: thời gian DB, số byte truyền, và **số dòng code ở tầng app**. Rồi tự kết luận cách nào bạn sẽ dùng, và **giải thích**. Không có đáp án đúng — có đáp án phù hợp với ưu tiên của bạn.
 
+<details><summary>Đáp án</summary>
+
+Dùng query [mục 10](#10-trả-về-dữ-liệu-lồng-nhau-bằng-json_agg) với `p.id = 1` làm bản (a). Bản (b) ghép hai quan hệ con độc lập: nếu có 2 SKU và 4 review sẽ trả 8 hàng, nên gom theo ID của từng tập khi ghép ở app. Bản (c) đọc sản phẩm, shop, review và SKU kèm tồn bằng bốn câu riêng rồi ghép theo ID. Đặt cùng điều kiện lọc, thứ tự và giới hạn cho review ở cả ba bản. So kết quả JSON, kể cả sản phẩm thiếu review hoặc SKU. Báo cáo thời gian DB, byte của dữ liệu qua driver và số dòng xử lý ở app trên cùng một sản phẩm.
+
+</details>
+
 ### Bài 8 — Lấp ngày trống bằng `generate_series` ⭐
 
 Biểu đồ doanh thu theo ngày cần **đủ mọi ngày**, kể cả ngày không bán được gì.
 
 Với **shop 2**, đơn `delivered`, trong 30 ngày gần nhất (`days_ago` từ 0 tới 29): trả về **đúng 30 dòng** `days_ago | so_don | doanh_thu`, ngày không có đơn ghi `0`.
 
-Gợi ý: sinh lịch bằng `generate_series(0, 29) AS days_ago`, rồi `LEFT JOIN` với đơn hàng đã tính sẵn `days_ago`. Ngoài đời bạn sẽ sinh **ngày** (`generate_series(date1, date2, interval '1 day')`) thay vì số; ở đây dùng `days_ago` để đáp số không phụ thuộc lúc seed.
+Gợi ý: sinh lịch bằng `generate_series(0, 29) AS days_ago`, rồi `LEFT JOIN` với đơn hàng đã tính sẵn `days_ago`. Ngoài đời bạn sẽ sinh **ngày** (`generate_series(date1, date2, interval '1 day')`) thay vì số; ở đây dùng `days_ago` để luyện theo cùng mốc báo cáo.
 
 Viết thêm bản "ngây thơ" (`GROUP BY` thẳng trên `orders`, không có lịch) và so số dòng.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-**30** dòng; **3** ngày ra 0 (`days_ago` **4, 5, 11**); tổng **71** đơn, **1.383.817.000,00**. Bản không có lịch chỉ ra **27** dòng — biểu đồ sẽ nối thẳng từ ngày 3 sang ngày 6 như thể không có gì xảy ra. Nếu bạn ra 30 dòng nhưng ngày trống có `so_don = 1`, bạn đã dùng `count(*)` thay vì `count(<cột của bảng bên phải>)`.
+**30** dòng; **3** ngày ra 0 (`days_ago` **4, 5, 11**); tổng **71** đơn, **1.396.068.000,00**. Bản không có lịch chỉ ra **27** dòng — biểu đồ sẽ nối thẳng từ ngày 3 sang ngày 6 như thể không có gì xảy ra. Nếu bạn ra 30 dòng nhưng ngày trống có `so_don = 1`, bạn đã dùng `count(*)` thay vì `count(<cột của bảng bên phải>)`.
 
 </details>
 
@@ -982,7 +1049,7 @@ Tính trên **mọi** đơn của shop 2 (không lọc trạng thái), theo `day
 
 Trả lời: chuỗi dài nhất có bao nhiêu ngày, từ `days_ago` nào tới `days_ago` nào? Shop 2 có tất cả bao nhiêu chuỗi?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Chuỗi dài nhất **62** ngày, `days_ago` từ **125** về **64**. Shop 2 có **27** chuỗi. (Đối chiếu: shop 1 có chuỗi dài nhất 85 ngày, `days_ago` 329 → 245, tổng 32 chuỗi.) Nếu ra **hàng trăm** chuỗi ngắn (máy kiểm chứng: 960 chuỗi, dài nhất chỉ 6 "ngày"), bạn quên `DISTINCT` — các đơn cùng ngày làm `row_number()` tăng mà `days_ago` không tăng, nên mỗi hòn đảo bị băm vụn.
 

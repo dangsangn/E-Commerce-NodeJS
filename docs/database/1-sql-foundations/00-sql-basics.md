@@ -6,18 +6,28 @@
 
 **Thời lượng:** 1 tuần, khoảng 8 giờ, trong đó ít nhất 5 giờ là gõ lệnh.
 
-> ### ⚠️ Bước 0 — dựng DB thực hành TRƯỚC khi đọc tiếp (khoảng 30 phút, làm một lần)
+> ### ⚠️ Bước 0 — dựng DB thực hành TRƯỚC khi đọc tiếp (khoảng 15–30 phút, làm một lần)
 >
-> Mọi mốc **⏸️ THỰC HÀNH** trong giáo trình chạy trên một database có sẵn dữ liệu (9 bảng, khoảng 1,3 triệu hàng). Database đó **chưa tồn tại** cho tới khi bạn tự dựng. Làm theo [Lab 01 — Dựng môi trường thực hành](../labs/01-setup.md), đúng thứ tự:
+> Mọi mốc **⏸️ THỰC HÀNH** trong giáo trình chạy trên một database có sẵn dữ liệu (9 bảng, 1,3 triệu hàng). Database đó **chưa tồn tại** cho tới khi bạn tự dựng. Làm theo [Lab 01 — Dựng môi trường thực hành](../labs/01-setup.md): chạy PostgreSQL bằng Docker, nạp dữ liệu bằng **một lệnh** `bash docs/database/labs/reset.sh`, rồi mở `psql`.
 >
-> 1. **Bước 1:** chạy PostgreSQL (Docker là cách nhanh nhất)
-> 2. **Bước 1b:** cài `psql`, chương trình dòng lệnh để gõ SQL
-> 3. **Bước 2:** đặt biến `LAB_URL` rồi nạp dữ liệu (`01-schema.sql`, rồi `02-seed-data.sql`)
-> 4. **Bước 3:** chạy `psql "$LAB_URL" -f seed/99-verify.sql`
+> **Xong khi:** màn hình in `✅ DB sẵn sàng.` và bạn thấy dấu nhắc `lab=#` (hoặc `lab=>`). Đó là nơi bạn gõ mọi câu SQL trong module này.
 >
-> **Xong khi:** mọi dòng của `99-verify.sql` hiện ✅. Rồi gõ `psql "$LAB_URL"` và thấy dấu nhắc `lab=>`. Đó là nơi bạn gõ mọi câu SQL trong module này.
->
-> Thấy ❌, hoặc báo `psql: command not found`? Xem mục [Gặp sự cố](../labs/01-setup.md#gặp-sự-cố) trước khi đi tiếp. **Đừng đọc module này mà không có DB**: bạn sẽ hiểu được khoảng 30%, và 30% đó sẽ quên trong một tuần.
+> Bị lỗi `permission denied`, `psql: command not found`? Xem [Gặp sự cố](../labs/01-setup.md#gặp-sự-cố). **Đừng đọc module này mà không có DB**: bạn sẽ hiểu được khoảng 30%, và 30% đó sẽ quên trong một tuần.
+
+**Khởi động.** Đoán xem câu này trả về **mấy hàng** và **con số nào** — viết ra giấy trước, rồi mới chạy:
+
+```sql
+SELECT count(*) AS so_shop FROM shops;
+```
+
+<details>
+<summary>Đối chiếu</summary>
+
+**Một hàng**, giá trị **200**. `count(*)` gom cả bảng lại thành một con số. Giờ đổi `count(*)` thành `*` và đoán lại: bao nhiêu hàng, bao nhiêu cột?
+
+</details>
+
+Muốn khởi động nhẹ hơn với vài hàng dữ liệu bạn nhìn thấy hết trên một màn hình? Chơi [Gian hàng ba phút](../labs/02-mini-sql.md) trước.
 
 ---
 
@@ -440,7 +450,7 @@ SELECT (SELECT max(placed_at) FROM orders)
      - (SELECT min(placed_at) FROM orders);          -- 540 days
 ```
 
-> ⚠️ **Đặc điểm riêng của DB thực hành:** `placed_at` được sinh bằng `now() - N ngày` tại **thời điểm bạn chạy seed**. Nên *"đơn trong tháng 3/2026"* ra số khác nhau giữa máy bạn và máy người khác. Vì vậy, mọi đáp số liên quan tới thời gian trong module này và [Dự án 1](./10-project-50-queries.md) đều đo **tương đối so với đơn mới nhất**, chứ không dùng ngày tuyệt đối:
+> ⚠️ **Đồng hồ của lab đứng yên ở 01/07/2025 UTC.** Seed neo mọi ngày tháng vào mốc đó, nên nếu bạn viết `placed_at > now() - interval '30 days'` thì sẽ ra… **0 đơn** — với lab, "hôm nay" đã trôi qua lâu rồi. Vì vậy mọi câu về thời gian trong module này và [Dự án 1](./10-project-50-queries.md) đều tính **tương đối so với đơn mới nhất**. Ở production thì bạn dùng `now()` như bình thường:
 > ```sql
 > -- trích đoạn: ghép vào sau FROM orders
 > WHERE placed_at >= (SELECT max(placed_at) FROM orders) - interval '30 days'
@@ -674,12 +684,7 @@ Mỗi bài có **đáp số để tự chấm** (chạy thật trên DB thực h
 
 ### Bài 1 — Mười câu hỏi khởi động ⭐
 
-Câu đầu làm mẫu:
-
-```sql
--- 1. Có bao nhiêu shop ở TP.HCM?
-SELECT count(*) FROM shops WHERE city = 'TP.HCM';      -- 40
-```
+1. Có bao nhiêu shop ở TP.HCM?
 
 2. Có bao nhiêu SKU giá từ 1.000.000 đến 2.000.000, tính cả hai đầu?
 3. `id` của 5 SKU đắt nhất, cùng giá thì `id` nhỏ trước?
@@ -691,7 +696,24 @@ SELECT count(*) FROM shops WHERE city = 'TP.HCM';      -- 40
 9. Có bao nhiêu review 1 sao **có** viết bình luận?
 10. Giá trị đơn hàng lớn nhất là bao nhiêu? (Gợi ý: hàm `max(...)`)
 
-**Đáp số để tự chấm:** ① 40 · ② 10.103 · ③ 3935, 17569, 20757, 25796, 29115 · ④ 5.000 · ⑤ 15.791 · ⑥ 55.273 · ⑦ 1.380 · ⑧ 225.000 · ⑨ 12.000 · ⑩ 38.420.000,00
+<details><summary>Đáp án</summary>
+
+**Đáp số để tự chấm:** ① 40 · ② 10.103 · ③ 3935, 17569, 20757, 25796, 29115 · ④ 5.000 · ⑤ 15.791 · ⑥ 55.273 · ⑦ 1.380 · ⑧ 225.000 · ⑨ 12.000 · ⑩ 39.157.000,00
+
+```sql
+SELECT count(*) FROM shops WHERE city = 'TP.HCM';                                      -- 1
+SELECT count(*) FROM skus WHERE price BETWEEN 1000000 AND 2000000;                     -- 2
+SELECT id FROM skus ORDER BY price DESC, id LIMIT 5;                                   -- 3
+SELECT count(*) FROM customers WHERE email LIKE '%0@example.com';                     -- 4
+SELECT count(*) FROM products WHERE status = 'published' AND deleted_at IS NULL;      -- 5
+SELECT count(*) FROM orders WHERE status IN ('pending', 'confirmed');                 -- 6
+SELECT count(*) FROM skus WHERE variant_label = 'Xanh / M' AND price < 500000;          -- 7
+SELECT count(*) FROM order_items WHERE quantity = 3;                                    -- 8
+SELECT count(*) FROM reviews WHERE rating = 1 AND comment IS NOT NULL;                -- 9
+SELECT max(total_amount) FROM orders;                                                  -- 10
+```
+
+</details>
 
 ### Bài 2 — Tự tạo bug AND/OR ⭐
 
@@ -702,7 +724,25 @@ Câu hỏi: *"SKU màu `Đỏ / S` hoặc `Xanh / M`, giá dưới 500.000"*.
 3. Viết lại bằng `IN`.
 4. Giải thích bằng lời: câu không ngoặc thực sự đang hỏi gì?
 
+<details><summary>Đáp án</summary>
+
 **Đáp số để tự chấm:** không ngoặc **21.380** · có ngoặc và `IN` **3.221**. Câu sai trả về số gấp gần 7 lần mà không có lỗi nào.
+
+`AND` có độ ưu tiên cao hơn `OR`. Câu thiếu ngoặc nhận mọi SKU đỏ, còn SKU xanh chỉ được nhận nếu đủ điều kiện giá. Hai cách viết đúng:
+
+```sql
+SELECT count(*)
+FROM skus
+WHERE (variant_label = 'Đỏ / S' OR variant_label = 'Xanh / M')
+  AND price < 500000;
+
+SELECT count(*)
+FROM skus
+WHERE variant_label IN ('Đỏ / S', 'Xanh / M')
+  AND price < 500000;
+```
+
+</details>
 
 ### Bài 3 — Tự tạo bug chia số nguyên
 
@@ -714,7 +754,20 @@ Tính **tỷ lệ phần trăm SKU hết hàng** (`stock_on_hand = 0` trong bả
 
 Gợi ý đếm có điều kiện: `count(*) FILTER (WHERE stock_on_hand = 0)`, sẽ học kỹ ở [module 05](./05-aggregation-and-grouping.md).
 
+<details><summary>Đáp án</summary>
+
 **Đáp số để tự chấm:** số nguyên **8** · đúng **8.40**. Sau đó thử đổi thứ tự thành `count(...) / count(*) * 100` và giải thích vì sao ra **0**.
+
+```sql
+SELECT count(*) FILTER (WHERE stock_on_hand = 0) * 100 / count(*) AS so_nguyen,
+       count(*) FILTER (WHERE stock_on_hand = 0) * 100.0 / count(*) AS so_thap_phan,
+       round(count(*) FILTER (WHERE stock_on_hand = 0) * 100.0 / count(*), 2) AS lam_tron
+FROM inventories;
+```
+
+Khi chia hai số nguyên trước, tỷ lệ nhỏ hơn 1 bị cắt còn 0 rồi mới nhân 100.
+
+</details>
 
 ### Bài 4 — Sắp xếp và phân trang
 
@@ -722,15 +775,42 @@ Gợi ý đếm có điều kiện: `count(*) FILTER (WHERE stock_on_hand = 0)`,
 2. Làm lại, nhưng xếp theo `name`. Vì sao trang 3 bây giờ khác hẳn?
 3. Chạy `SELECT id FROM skus ORDER BY price DESC LIMIT 5` **không** có `id` làm tiêu chí phụ. Kết quả có trùng với câu ③ bài 1 không? Nó có **được đảm bảo** trùng không?
 
+<details><summary>Đáp án</summary>
+
 **Đáp số để tự chấm:** ① trang 3 bắt đầu ở **id = 11** · ③ có thể trùng hôm nay, nhưng **không được đảm bảo**. Câu trả lời đúng là "không", kèm lý do.
+
+```sql
+SELECT id, name FROM products ORDER BY id LIMIT 5 OFFSET 10;
+SELECT id, name FROM products ORDER BY name, id LIMIT 5 OFFSET 10;
+SELECT id FROM skus ORDER BY price DESC, id LIMIT 5;
+```
+
+`OFFSET` bỏ 10 hàng đầu của **thứ tự đã chọn**. Khi xếp theo tên, các tên như `Sản phẩm 10` có thể đứng trước `Sản phẩm 2` vì đây là thứ tự văn bản. Khi nhiều SKU cùng giá, khóa phụ `id` phân định thứ tự.
+
+</details>
 
 ### Bài 5 — Phân loại bằng CASE
 
 Chia SKU thành ba mức: `rẻ` (< 1.000.000), `vừa` (< 3.000.000), `đắt` (còn lại), rồi đếm mỗi mức. Bạn sẽ cần `GROUP BY` ở dạng đơn giản nhất: `GROUP BY 1` nghĩa là "nhóm theo cột thứ nhất trong SELECT".
 
+Câu hỏi thêm: đổi thứ tự hai nhánh `WHEN` (đặt `< 3000000` lên trước). Con số thay đổi thế nào, và vì sao?
+
+<details><summary>Đáp án</summary>
+
 **Đáp số để tự chấm:** rẻ **9.519** · vừa **20.278** · đắt **20.203**. Ba số cộng lại phải bằng **50.000**. Nếu không bằng, hãy kiểm tra biên.
 
-Câu hỏi thêm: đổi thứ tự hai nhánh `WHEN` (đặt `< 3000000` lên trước). Con số thay đổi thế nào, và vì sao?
+```sql
+SELECT CASE WHEN price < 1000000 THEN 'rẻ'
+            WHEN price < 3000000 THEN 'vừa'
+            ELSE 'đắt' END AS muc,
+       count(*) AS so_sku
+FROM skus
+GROUP BY 1;
+```
+
+`CASE` lấy nhánh đúng đầu tiên. Nếu xét dưới 3 triệu trước, cả hai nhóm rẻ và vừa thành nhóm vừa (**29.797**), nhóm đắt giữ nguyên.
+
+</details>
 
 ### Bài 6 — Tự tạo SQL injection, rồi chặn nó ⭐⭐
 
@@ -739,7 +819,20 @@ Câu hỏi thêm: đổi thứ tự hai nhánh `WHEN` (đặt `< 3000000` lên t
 3. Nghĩ ra một input khác nguy hiểm hơn: không chỉ đọc thêm, mà làm **hỏng** dữ liệu. Chạy nó **trong `BEGIN` … `ROLLBACK`** để chứng minh, rồi hủy.
 4. Viết một đoạn giải thích 3 câu cho đồng nghiệp: vì sao tham số hóa chặn được, còn "escape dấu nháy bằng tay" thì không nên tin.
 
+<details><summary>Đáp án</summary>
+
 **Đáp số để tự chấm:** ① **50.000** · ② **0**. Ở ③, sau `ROLLBACK` thì `SELECT count(*) FROM customers` phải vẫn là **50.000**.
+
+Câu SQL tham số hóa giữ nguyên cấu trúc câu lệnh. Driver gửi giá trị tìm kiếm tách khỏi câu SQL, nên dấu nháy và từ khóa trong input chỉ được so khớp như dữ liệu. Dùng API tham số hóa của driver để xử lý nhất quán.
+
+```sql
+PREPARE find_customer(text) AS SELECT id FROM customers WHERE email = $1;
+EXECUTE find_customer('user1@example.com');
+EXECUTE find_customer('dia-chi-khong-ton-tai@example.com');
+DEALLOCATE find_customer;
+```
+
+</details>
 
 ### Bài 7 — Đọc hiểu, không chạy
 
@@ -752,7 +845,13 @@ SELECT count(*) FROM customers WHERE city = 'Hà Nội' OR city <> 'Hà Nội';
 SELECT count(*) FROM customers;
 ```
 
+<details><summary>Đáp án</summary>
+
 **Đáp số để tự chấm:** 5.000 · 40.000 · 45.000 · 50.000. Nếu bạn đoán câu 3 ra 50.000, bạn vừa gặp logic ba giá trị lần đầu. Giữ lại cảm giác bất ngờ đó cho [module 03](./03-null-and-three-valued-logic.md).
+
+Hai phép so sánh với `NULL` đều cho `UNKNOWN`. Kết hợp bằng `OR` vẫn cho `UNKNOWN`, còn `WHERE` chỉ giữ `TRUE`. Để biểu diễn tập bù gồm cả khách chưa khai thành phố, dùng `WHERE city IS DISTINCT FROM 'Hà Nội'`.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

@@ -126,7 +126,7 @@ services:
       POSTGRES_PASSWORD: lab
       POSTGRES_DB: lab
     ports:
-      - '5433:5432' # 5433 vì 5432 có thể đã bị Postgres cài sẵn chiếm
+      - '127.0.0.1:5433:5432' # PostgreSQL của lab chỉ mở trên máy local
     volumes:
       - pg_lab_data:/var/lib/postgresql # PG 18+: mount thư mục cha, KHÔNG phải .../data
     healthcheck:

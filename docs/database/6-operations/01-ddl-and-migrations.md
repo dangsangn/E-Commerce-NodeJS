@@ -83,12 +83,12 @@ Và `CREATE INDEX CONCURRENTLY` chính là lệnh bạn **bắt buộc** dùng �
 
 ### Mô hình lock, nói đủ để dùng
 
-Postgres có 8 mức table lock. Bạn chỉ cần hiểu **ba** mức và một luật:
+Postgres có 8 mức table lock (đủ cả ma trận và cách nhớ ở [Lock và deadlock](../4-transactions/02-locks-and-deadlocks.md)). Để viết migration an toàn, bạn chỉ cần nhớ **ba** mức và một luật:
 
 | Mức lock | Ai lấy nó | Nó chặn ai |
 | --- | --- | --- |
 | `ACCESS SHARE` | `SELECT` | Chỉ chặn `ACCESS EXCLUSIVE` |
-| `ROW EXCLUSIVE` | `INSERT`, `UPDATE`, `DELETE` | Chặn `SHARE`, `ACCESS EXCLUSIVE` |
+| `ROW EXCLUSIVE` | `INSERT`, `UPDATE`, `DELETE` | Chặn `SHARE`, `SHARE ROW EXCLUSIVE`, `EXCLUSIVE`, `ACCESS EXCLUSIVE` — tức mọi DDL "nặng" như `CREATE INDEX` thường |
 | `ACCESS EXCLUSIVE` | Phần lớn `ALTER TABLE`, `DROP TABLE`, `TRUNCATE`, `VACUUM FULL` | **Chặn TẤT CẢ. Kể cả `SELECT`.** |
 
 **Luật:** `ACCESS EXCLUSIVE` chặn mọi thứ. Trong lúc bạn giữ nó, **không một query nào** chạm được vào bảng đó.
@@ -764,6 +764,12 @@ Viết `src/migrations/pg/migrate.ts` dựa trên [runner hiện tại](../../..
 
 Câu hỏi phải trả lời: **advisory lock nên lấy ở đâu — trước khi đọc danh sách pending, hay sau?** Nghĩ về trường hợp hai pod khởi động cùng lúc.
 
+<details><summary>Đáp án</summary>
+
+Giữ một `PoolClient` dành riêng cho cả lượt chạy. Lấy advisory lock **trước khi đọc migrations đã áp dụng hoặc tính pending**. Nếu hai pod cùng khởi động, pod thứ hai khi lấy được khóa sẽ đọc danh sách đã cập nhật. Với migration transactional, chạy DDL và ghi history trong cùng transaction, dùng `SET LOCAL` cho timeout. Với DDL ngoài transaction, dùng timeout cấp phiên và khôi phục khi xong. Bước đó cần kiểm tra trạng thái để chạy lại an toàn nếu DDL đã thành công nhưng ghi history thất bại. Rollback chạy theo thứ tự ngược, và kiểm tra phụ thuộc trước khi rollback theo tên.
+
+</details>
+
 ### Bài 2 — Chuyển schema module [Workshop thiết kế schema](../2-data-modeling/05-schema-design-workshop.md) thành migration
 
 Chuyển các file `.sql` bài tập module [Workshop thiết kế schema](../2-data-modeling/05-schema-design-workshop.md) thành migration chạy được qua runner mới. Với **mỗi** file, tự trả lời:
@@ -771,6 +777,12 @@ Chuyển các file `.sql` bài tập module [Workshop thiết kế schema](../2-
 - Có `CREATE INDEX` nào cần `CONCURRENTLY`? (gợi ý: ở migration khởi tạo bảng mới thì **không** cần — bảng trống, không ai đang query nó. Hiểu **vì sao** quan trọng hơn là nhớ quy tắc)
 - `down()` xóa được sạch không? Thứ tự `DROP` đúng chưa?
 - Chạy `up → down → up` có ra kết quả giống `up` một lần?
+
+<details><summary>Đáp án</summary>
+
+`CREATE INDEX` thường trong transaction cho bảng mới hoặc trống. Chỉ cân nhắc `CONCURRENTLY` cho index trên bảng đang phục vụ ghi, và chạy ngoài transaction. Bản down xóa bảng con trước bảng cha. Kiểm tra `up → down → up` trên một DB lab, so schema cuối với schema của một lượt up, gồm FK, loại cột, default và index.
+
+</details>
 
 ### Bài 3 — Trigger `updated_at` cho mọi bảng
 
@@ -807,6 +819,24 @@ Hai chi tiết làm nó chạy lại được: `information_schema.columns` li�
 
 Sau đó **kiểm chứng**: `UPDATE` một hàng, xem `updated_at` có đổi. Rồi `UPDATE` với giá trị y hệt cũ, xem nó có **không** đổi (nhờ `WHEN`).
 
+<details><summary>Đáp án</summary>
+
+Function và DO block trong đề phải dùng cùng schema. Dùng `clock_timestamp()` để thấy thời gian thực ngay cả khi hai UPDATE cùng transaction.
+
+```sql
+CREATE OR REPLACE FUNCTION public.set_updated_at()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    NEW.updated_at := clock_timestamp();
+    RETURN NEW;
+END;
+$$;
+```
+
+Trong mẫu `format()`, dùng `ON public.%I` và `EXECUTE FUNCTION public.set_updated_at()` để gắn đúng bảng và đúng function. Cập nhật một cột khác `updated_at` sang giá trị mới, rồi chạy câu self-assignment. Với `WHEN (OLD.* IS DISTINCT FROM NEW.*)`, timestamp thay đổi ở lần đầu và giữ nguyên ở lần sau. Bản down bỏ trigger trước khi bỏ function.
+
+</details>
+
 ### Bài 4 — Diễn tập lock (⭐ bài học đắt nhất doc này)
 
 Mở **hai** cửa sổ `psql`. Dựng lại chính xác kịch bản ở mục 2:
@@ -829,11 +859,17 @@ SELECT count(*) FROM products;
 
 Rồi dọn dẹp: `ROLLBACK` ở session 1, xem session 2 và 3 chạy tiếp.
 
-Làm lại lần hai với `SET lock_timeout = '2s';` ở session 2. Lần này session 2 **fail sau 2 giây** thay vì treo, và session 3 **không bị chặn**. 
+Làm lại lần hai với `SET lock_timeout = '2s';` ở session 2. Quan sát thời gian chờ của cả session 2 và session 3.
 
 Trong lúc mọi thứ đang treo, chạy câu `pg_stat_activity` ở mục 2 và **đọc output**. Nhìn thấy `wait_event_type = 'Lock'` là lúc bạn thật sự hiểu chuyện gì đang xảy ra.
 
 > Bài tập này mất 10 phút và dạy bạn thứ mà nhiều người chỉ học được sau một sự cố production. Đừng bỏ qua.
+
+<details><summary>Đáp án</summary>
+
+SELECT đang trong transaction giữ Access Share. ALTER xin Access Exclusive và xếp hàng. SELECT đến sau có thể phải chờ ALTER đang đợi. `pg_blocking_pids(pid)` cho thấy chuỗi chặn này. Đặt `SET lock_timeout = '2s';` trước ALTER giới hạn thời gian ALTER chờ khóa. SELECT thứ ba vẫn có thể chờ trong khoảng ngắn đó, rồi được giải phóng khi ALTER timeout. Cleanup trên DB lab sau khi mọi phiên đóng transaction. [Tài liệu PostgreSQL 18 về khóa](https://www.postgresql.org/docs/18/explicit-locking.html)
+
+</details>
 
 ### Bài 5 — Expand–contract thực hành
 
@@ -844,6 +880,12 @@ Yêu cầu nộp:
 - Ở mỗi bước, code cũ còn chạy được không?
 - Nếu deploy 2 lỗi, rollback thế nào?
 - Sản phẩm không có SKU thì giá đi đâu? (gợi ý: mọi product phải có ít nhất 1 SKU — đó có phải constraint bạn cần thêm không?)
+
+<details><summary>Đáp án</summary>
+
+Một phương án dùng hai migration và hai lần deploy. Migration mở rộng thêm cột giá nullable ở SKU nếu cột chưa có. Deploy 1 giữ cơ chế đọc cũ và bảo đảm mọi writer ghi dữ liệu cần cho cả hai phiên bản, rồi backfill SKU theo quy tắc được chốt và đối soát. Chặn hoặc xử lý dữ liệu sản phẩm thiếu SKU trước khi bật cơ chế đọc mới. Deploy 2 đọc giá SKU nhưng duy trì khả năng quay lui cho tới khi hết cửa sổ rollback. Nếu deploy 2 lỗi, quay về deploy 1 và giữ các cột. Chỉ migration thu hẹp mới bỏ `products.price`, sau khi phiên bản cũ và khả năng quay lui đã hết.
+
+</details>
 
 ### Bài 6 — Script audit dữ liệu Mongo
 
@@ -867,6 +909,12 @@ Discounts:  156
 ```
 
 Đây là bài tập **thực tế nhất** trong doc này. Mọi migration Mongo→SQL thật đều bắt đầu bằng một script như thế này, và chất lượng của nó quyết định migration của bạn suôn sẻ hay đau khổ.
+
+<details><summary>Đáp án</summary>
+
+Dùng tài khoản chỉ đọc và xuất số liệu theo toàn bộ collection, kèm một danh sách ID mẫu để sửa dữ liệu. Nhóm user theo email đã trim và chuẩn hóa hoa/thường, giữ riêng email thiếu. Audit tham chiếu bằng phép nối hoặc tập ID cha, audit default SKU bằng số hàng true theo product. So hai ngày giảm giá. Với loại percentage, chuyển giá trị nguồn sang số theo quy tắc rõ ràng rồi kiểm tra miền. Báo riêng lỗi chuyển kiểu và lỗi dữ liệu. Dùng số liệu thực chạy thay cho số minh họa trong đề.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

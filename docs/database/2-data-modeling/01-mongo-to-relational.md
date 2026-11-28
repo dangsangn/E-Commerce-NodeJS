@@ -276,7 +276,7 @@ Tôi sẽ không bán cho bạn ý tưởng "Postgres luôn thắng". Một kỹ
 | Prototype cần đi cực nhanh, schema đổi hằng ngày | Không phải migration nào cũng đáng viết khi sản phẩm còn chưa biết mình là gì |
 | Dữ liệu tự nhiên là cây/tài liệu lồng nhau sâu và luôn đọc cả cục | Cấu hình, template, nội dung soạn thảo dạng block |
 
-**Thực tế thường gặp nhất: dùng cả hai.** Postgres cho dữ liệu giao dịch (đơn hàng, tồn kho, tiền — nơi tính đúng đắn là bắt buộc), Mongo hoặc Elasticsearch cho tầng đọc/tìm kiếm. Dự án này đã đi hướng đó với Elasticsearch (xem [doc 15](../../15.%20elasticsearch-architecture-design.md), [doc 16](../../16.%20elasticsearch-implementation-guide.md)).
+**Thực tế thường gặp nhất: dùng cả hai.** Postgres cho dữ liệu giao dịch (đơn hàng, tồn kho, tiền — nơi tính đúng đắn là bắt buộc), Mongo hoặc Elasticsearch cho tầng đọc/tìm kiếm. Dự án này đã đi hướng đó với Elasticsearch (xem [thiết kế kiến trúc Elasticsearch](../../15.%20elasticsearch-architecture-design.md), [hướng dẫn triển khai Elasticsearch](../../16.%20elasticsearch-implementation-guide.md)).
 
 **Câu hỏi đúng không phải "cái nào tốt hơn"** mà là: *"dữ liệu này, nếu sai một chút, có ai mất tiền không?"* Nếu có → Postgres. Nếu không → chọn theo access pattern.
 
@@ -315,6 +315,25 @@ Ba field bạn phải trả lời được thuyết phục:
 - `discount_users_used: Array` — bạn đã biết đáp án, nhưng hãy viết ra **ba** hệ quả nếu để nguyên mảng
 - `discount_uses_count: Number` — đây là **dữ liệu dẫn xuất** (đếm được từ bảng redemptions). Giữ hay bỏ? Hãy tự lập luận cả hai phía trước khi chọn
 
+<details><summary>Đáp án</summary>
+
+| Field | Vị trí và lý do |
+| --- | --- |
+| `discount_name`, `discount_description` | Cột văn bản vì là thông tin của một mã. |
+| `discount_code` | Cột văn bản. Đặt UNIQUE theo phạm vi phát hành, ví dụ `(shop_id, code)`. |
+| `discount_type`, `discount_value` | Hai cột. Dùng `numeric` cho giá trị, kiểm tra phần trăm trong khoảng 0–100 và số tiền cố định dương theo loại. |
+| `discount_start_date`, `discount_end_date` | Hai cột `timestamptz`, kiểm tra kết thúc sau bắt đầu. |
+| `discount_max_uses_per_user` | Cột số nguyên, với quy ước rõ cho trường hợp không giới hạn. |
+| `discount_uses_count` | Tính từ bảng lượt sử dụng trước. Nếu cần cột cache để cấp quyền sử dụng nhanh, cập nhật cùng transaction và đối soát định kỳ. |
+| `discount_users_used` | Bảng `discount_redemptions`. Mảng tăng kích thước document, khó bảo đảm FK cho từng người dùng và làm các lượt dùng đồng thời tranh cùng document. |
+| `discount_shop_id` | Cột FK tới shop. |
+| `discount_min_order_value` | Cột tiền `numeric` không âm. |
+| `discount_is_active` | Cột boolean để bật/tắt thủ công. Tính hiệu lực từ cờ này và thời hạn. |
+| `discount_applies_to` | Cột có tập giá trị giới hạn. |
+| `discount_product_ids` | Bảng nối `discount_products` có cặp khóa duy nhất và hai FK. |
+
+</details>
+
 ### Bài 2 — Tìm chỗ dữ liệu đang có thể mâu thuẫn
 
 Trong schema Mongo hiện tại, tìm **ít nhất 3 trường hợp** mà dữ liệu có thể rơi vào trạng thái vô nghĩa mà DB không hề ngăn. Với mỗi cái, viết: (a) kịch bản cụ thể dẫn tới nó, (b) ràng buộc Postgres nào sẽ chặn được.
@@ -326,9 +345,25 @@ Gợi ý hướng tìm:
 - `discount_start_date` và `discount_end_date` — có gì đảm bảo end > start?
 - [`product_ratingsAverage`](../../../src/features/product/model/index.ts#L80-L87) có `min: 1, max: 5` — validation này chạy ở đâu, và khi nào nó **không** chạy?
 
+<details><summary>Đáp án</summary>
+
+- Hai SKU cùng được đánh dấu mặc định cho một sản phẩm. `CREATE UNIQUE INDEX one_default_sku ON skus (product_id) WHERE is_default;` chặn trường hợp có hai. Để yêu cầu luôn có một, thêm bảo đảm ở luồng hoàn tất sản phẩm hoặc ràng buộc hoãn kiểm tra phù hợp.
+- Xóa SKU còn được tham chiếu bởi tồn kho. FK `inventories.sku_id REFERENCES skus(id) ON DELETE RESTRICT` chặn xóa cho tới khi xử lý tồn.
+- Giỏ khách trỏ nhầm collection. Dùng `carts.user_id NOT NULL REFERENCES users(id)` để bắt buộc đúng bảng đích.
+- Ngày hết hạn trước ngày bắt đầu. Dùng cả `NOT NULL` và `CHECK (ends_at > starts_at)` khi hai mốc đều bắt buộc.
+- Cập nhật trực tiếp điểm trung bình thành 6. Dùng `CHECK (rating_average BETWEEN 1 AND 5)` nếu điểm luôn có giá trị, hoặc để `NULL` khi chưa có review.
+
+</details>
+
 ### Bài 3 — Vẽ lại ERD bằng tay
 
 Đừng copy sơ đồ ở mục 6. Tự vẽ lại từ đầu bằng cách đọc 12 model. Sau đó so với sơ đồ của tôi và **tìm chỗ khác nhau**. Chỗ khác nhau là chỗ thú vị: có thể tôi thiếu, có thể bạn thiếu, có thể cả hai đều hợp lý theo hai hướng ưu tiên khác nhau. Ghi lại lý do bạn chọn khác — bạn sẽ cần nó ở module [Workshop thiết kế schema](05-schema-design-workshop.md).
+
+<details><summary>Đáp án</summary>
+
+Một ERD tối thiểu có nhánh Shop → Sản phẩm → SKU → Tồn kho, nhánh Khách → Giỏ → Dòng giỏ → SKU, nhánh Khách → Đơn → Dòng đơn và nhánh Mã giảm giá → Lượt dùng ← Khách. Kiểm tra từng cặp N–N có bảng nối, dòng đơn có snapshot và mối quan hệ tồn kho theo SKU. Nếu sơ đồ của bạn thể hiện cả dữ liệu nguồn và bảng đích, đánh dấu quan hệ nào là tham chiếu MongoDB và quan hệ nào là FK dự kiến của PostgreSQL.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

@@ -7,12 +7,7 @@
 | # | Module | Nội dung cốt lõi | |
 | --- | --- | --- | :---: |
 | 01 | [**JSONB và Full-text search**](./01-jsonb-and-fulltext.md) | Toán tử jsonb · GIN · **tìm kiếm tiếng Việt không dấu** · trigram | ✅ |
-| 02 | Partitioning | Chiến lược · pruning · bảo trì · chi phí với FK | 📝 |
-| 03 | Scale ghi | Sharding · Citus · đánh đổi thật | 📝 |
-| 04 | OLTP vs OLAP | Star schema · data warehouse · ETL/ELT | 📝 |
-| 05 | Extension | PostGIS (phí ship) · pgvector (gợi ý sản phẩm) · TimescaleDB | 📝 |
-| 06 | Khi nào **không** dùng quan hệ | Graph · key-value · document · columnar | 📝 |
-| 07 | Dữ liệu phân tán | CAP · saga · event sourcing · CDC | 📝 |
+| 02 | [Chọn kiến trúc dữ liệu](./02-data-architecture.md) | Partitioning · sharding · OLAP · extension · CAP · saga · event sourcing · CDC | ✅ |
 
 ## Hai extension đáng quan tâm nhất cho dự án này
 
@@ -23,6 +18,8 @@
 
 Mỗi module đều phải trả lời được: ***"ngưỡng nào thì chuyển sang công cụ này?"*** — bằng **số đo**, không phải cảm tính.
 
-Ví dụ từ module 01: *"chuyển sang Elasticsearch khi p95 latency của endpoint search > 300ms, hoặc khi có > 500.000 sản phẩm published."*
+Ví dụ từ module 01: *"chuyển sang Elasticsearch khi p95 latency của endpoint search > 300ms, hoặc khi có > 500.000 sản phẩm published."* Con số cụ thể là của dự án này — dự án của bạn tự đo ra con số của mình.
+
+Có ngưỡng nghĩa là bạn biết chính xác khi nào phải hành động, thay vì tranh luận cảm tính.
 
 Có ngưỡng nghĩa là bạn biết chính xác khi nào phải hành động, thay vì tranh luận cảm tính.

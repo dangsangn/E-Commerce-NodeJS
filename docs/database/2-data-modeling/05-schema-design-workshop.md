@@ -118,7 +118,7 @@ Lý do:
 1. **`product_type` phải là bảng, không phải enum** (đã kết luận ở module [Kiểu dữ liệu](03-data-types.md) mục 7). Đã có bảng `categories` thì đặt `attribute_schema` vào đó là gần như miễn phí.
 2. **Dự án đã có `zod`** — hạ tầng validate theo schema động đã sẵn.
 3. **Marketplace không kiểm soát được ngành hàng.** Shop sẽ bán thứ bạn không dự đoán. Phương án B buộc bạn migration mỗi lần mở ngành hàng mới — không khả thi ở quy mô marketplace.
-4. **EAV (C) là over-engineering ở giai đoạn này.** Nó là đích đến khi bạn cần faceted filter phức tạp trên hàng triệu sản phẩm — và lúc đó, dự án đã có Elasticsearch ([doc 15](../../15.%20elasticsearch-architecture-design.md)) làm việc đó tốt hơn EAV. Đừng xây EAV để rồi Elasticsearch làm thay.
+4. **EAV (C) là over-engineering ở giai đoạn này.** Nó là đích đến khi bạn cần faceted filter phức tạp trên hàng triệu sản phẩm — và lúc đó, dự án đã có Elasticsearch ([thiết kế kiến trúc Elasticsearch](../../15.%20elasticsearch-architecture-design.md)) làm việc đó tốt hơn EAV. Đừng xây EAV để rồi Elasticsearch làm thay.
 
 Đường thoát sang B: nếu một ngành hàng trở nên cực quan trọng (ví dụ 80% GMV là điện thoại) và bạn cần constraint chặt + query nhanh cho riêng nó, thêm bảng `product_electronics` cho **riêng** loại đó. Kiến trúc lai cho phép điều này mà không phá phần còn lại. Đây là **quyết định hoãn được** — dấu hiệu của một thiết kế tốt.
 
@@ -132,7 +132,7 @@ Postgres có tính năng `INHERITS` nghe như đúng bài. **Đừng dùng nó**
 
 ### Vấn đề
 
-Thiết kế hiện tại (xem thêm [doc 13](../../13.%20spu-sku-data-design.md)) dùng **matrix toạ độ**:
+Thiết kế hiện tại (xem thêm [thiết kế dữ liệu SPU–SKU](../../13.%20spu-sku-data-design.md)) dùng **matrix toạ độ**:
 
 ```ts
 // products
@@ -453,7 +453,7 @@ Cẩn thận với phiên bản ngây thơ của cột `depth`: `CHECK (depth IN
 
 ### `key_tokens` + `key_token_used_tokens`
 
-Nguồn: [`keyToken/models/index.ts`](../../../src/features/keyToken/models/index.ts) — xem thêm [doc 5.1](../../5.1%20multi-device-and-stateless-secret-migration.md) về multi-device.
+Nguồn: [`keyToken/models/index.ts`](../../../src/features/keyToken/models/index.ts) — xem thêm [đa thiết bị và secret stateless](../../5.1%20multi-device-and-stateless-secret-migration.md) về multi-device.
 
 - `key_tokens`: `user_id` FK cascade, `secret_key`, `refresh_token`, `device_id`?, `expires_at`
 - `key_token_used_tokens`: tách `refreshTokensUsed[]`. `key_token_id` FK cascade, `token`, `used_at`
@@ -521,6 +521,17 @@ Dòng cuối là dòng quan trọng nhất và cũng là dòng hay bị bỏ qua
 
 File này là **artifact thật của nghề**. Nó có tên trong industry: ADR (Architecture Decision Record). Sáu tháng sau, khi ai đó hỏi "sao lại thiết kế thế này?", file này trả lời thay bạn.
 
+<details><summary>Đáp án</summary>
+
+| Quyết định | Mẫu ADR |
+| --- | --- |
+| Loại sản phẩm | Bảng chung và bảng chi tiết theo loại khi các thuộc tính riêng có ràng buộc rõ. Chấp nhận JOIN. Xem lại khi danh mục mới cần cấu hình liên tục. |
+| Biến thể | Bảng nối SKU–option khi cần lọc và xác thực từng option. Chấp nhận thêm bảng và kiểm tra fingerprint. Xem lại nếu luôn chỉ đọc nguyên tập biến thể cùng sản phẩm. |
+| Snapshot | Lưu tên/giá/phí và địa chỉ dùng khi đặt đơn. Chấp nhận lưu lặp để tái lập hóa đơn. Xem lại từng trường nếu tham chiếu đến dữ liệu có phiên bản bất biến. |
+| Tồn kho | Giữ hàng tổng hợp theo SKU cùng reservation TTL trong transaction. Chấp nhận job dọn và đối soát. Xem lại nếu SKU cực nóng cần phân vùng quota hoặc xử lý qua hàng đợi. |
+
+</details>
+
 ### Bài 2 — Viết DDL
 
 Viết toàn bộ schema thành các file migration riêng, theo thứ tự tầng ở mục 7:
@@ -552,6 +563,12 @@ Yêu cầu chất lượng cho **mỗi** file:
 - [ ] Có `COMMENT ON TABLE` cho mọi bảng, và `COMMENT ON COLUMN` cho cột không tự giải thích
 - [ ] Mỗi file có phần `-- ROLLBACK` ở cuối (hoặc file `.down.sql` riêng)
 
+<details><summary>Đáp án</summary>
+
+Một bộ migration đạt khi tạo được schema từ database rỗng theo đúng thứ tự và rollback ngược thứ tự trên bản lab. Dùng phần spec ở mục 6–7 làm hợp đồng từng bảng. Ví dụ ở phần tồn kho, `sku_id` vừa là PK vừa là FK đến SKU, nên không cần lặp thêm index đơn cột. Đặt constraint `CHECK (stock_reserved BETWEEN 0 AND stock_on_hand)` cùng `NOT NULL` trên hai cột, tên ràng buộc tường minh và ghi lý do xóa cha. So danh sách FK/index từ catalog sau migration để phát hiện index ghép đã bao phủ cột FK.
+
+</details>
+
 ### Bài 3 — Fingerprint chống trùng biến thể
 
 Nếu bạn chọn phương án B ở quyết định #2, giải bài này:
@@ -565,6 +582,12 @@ Ba hướng, tự cân:
 3. Trigger `AFTER INSERT/UPDATE` trên `sku_options` tính lại fingerprint
 
 Viết ra ưu/nhược của từng hướng rồi chọn. **Gợi ý về hướng 2:** `UNIQUE` trên array so sánh theo thứ tự phần tử, nên `[a,b]` và `[b,a]` là hai giá trị khác nhau — bạn phải sort. Ai đảm bảo việc sort? Đó chính là vấn đề.
+
+<details><summary>Đáp án</summary>
+
+Fingerprint do app tính dễ triển khai khi mọi writer đi qua cùng API. Chuẩn hóa bằng cách sắp xếp ID và loại trùng, rồi ghi fingerprint và các dòng option trong một transaction. Mảng sinh khóa duy nhất trực tiếp nhưng phải chuẩn hóa và bảo đảm đồng bộ nếu vừa có bảng nối vừa có mảng. Trigger tập trung quy tắc ở DB nhưng phải xử lý cả DELETE, thay SKU và trạng thái trung gian khi sửa nhiều option. Unique `(product_id, fingerprint)` cần kiểm tra trên **tập cuối cùng** của mỗi SKU, kể cả tập rỗng.
+
+</details>
 
 ### Bài 4 — Seed dữ liệu thật
 
@@ -583,6 +606,12 @@ Viết `seed.sql` tạo một bối cảnh đầy đủ:
 Đây là bài tập bị đánh giá thấp. Nhưng seed data là nơi bạn phát hiện schema mình thiếu gì — vì bạn buộc phải **điền dữ liệu thật vào từng cột** và sẽ gặp những chỗ "ơ, giá trị này lấy đâu ra?".
 
 Đặc biệt chú ý điều kiện _"đơn có snapshot giá khác giá hiện tại"_. Nếu bạn không tạo được tình huống đó, nghĩa là schema của bạn **chưa snapshot thật** — nó đang tham chiếu.
+
+<details><summary>Đáp án</summary>
+
+Chọn ví dụ 10 SKU với `1 + 3 × 3`. Ghi snapshot giá vào dòng đơn trước, rồi cập nhật giá SKU trong fixture. Kiểm tra query hóa đơn vẫn trả `order_items.unit_price` cũ. Hai mã có thể gồm một mã phần trăm còn hiệu lực và một mã tiền cố định đã hết hạn, đáp ứng cả loại và mốc hạn. Kiểm tra mỗi SKU có một hàng tồn, đúng một hàng hết và một reservation khớp cột tồn đã giữ.
+
+</details>
 
 ### Bài 5 — Phá schema, vòng hai
 
@@ -620,6 +649,12 @@ Mở rộng `test_constraints.sql` từ module [Khóa và ràng buộc](04-const
 Bạn có ba hướng: composite FK (cần thêm cột và unique constraint phù hợp), trigger, hoặc chấp nhận và validate ở app. Đây là bài toán thật, và cách bạn giải nó cho thấy bạn hiểu FK sâu đến đâu.
 
 **Ca 25 cũng đáng suy nghĩ**: nếu `max_uses_per_user > 1`, không constraint nào **trên `discount_redemptions`** chặn được, vì nó cần đếm nhiều hàng. Nhưng nếu bạn đã thêm hàng đếm cho mỗi cặp (mã, user) với `CHECK (used_count <= max_uses)` như gợi ý ở mục 6, thì ca này phải bị `CHECK` đó chặn. Còn việc hai request song song không cùng lọt qua thì cần khóa đúng hàng đếm — module [Transaction và concurrency](../4-transactions/01-transactions-and-concurrency.md).
+
+<details><summary>Đáp án</summary>
+
+Ca 13, 16–17, 19–24 và 26–27 phải bị ràng buộc tương ứng từ đề chặn. Ca 15 có thể hợp lệ với dữ liệu lịch sử. Kiểm tra TTL ở nghiệp vụ tạo reservation. Ca 14 cần UPDATE tồn có điều kiện trong cùng transaction với insert reservation. Ca 18 dùng hai FK ghép trên cùng `product_id`, về `(sku_id, product_id)` và `(option_id, product_id)` của hai bảng cha. Ca 25 dùng hàng đếm `(discount_id, user_id)` với giới hạn và cập nhật có điều kiện, rồi ghi redemption cùng transaction. Chạy ca 14 và 25 thêm bằng hai phiên để kiểm tra tranh chấp.
+
+</details>
 
 ---
 

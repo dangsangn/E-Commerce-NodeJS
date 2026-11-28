@@ -211,7 +211,7 @@ Postgres có 6 loại. Bạn thật sự cần biết 3, nghe qua 3.
 | **GIN** | Nhiều giá trị trong một cột: `jsonb`, array, full-text | `products.attributes`, `search_vector`, `skus.tier_index` |
 | **GiST** | Dữ liệu hình học, range, `EXCLUDE` constraint | `EXCLUDE` chống chồng lấn thời gian (module [Khóa và ràng buộc](../2-data-modeling/04-constraints-and-keys.md) mục 8) |
 | **BRIN** | Bảng **rất lớn** có dữ liệu tương quan với thứ tự vật lý | `key_token_used_tokens.used_at` — bảng log append-only |
-| **Hash** | Chỉ `=`, nhỏ hơn B-tree một chút | Gần như không dùng. B-tree làm được nhiều hơn với chi phí tương đương |
+| **Hash** | Chỉ `=`; chỉ lưu mã băm 4 byte nên **nhỏ hơn nhiều** khi khóa dài (URL, token), ngang ngửa khi khóa ngắn | Hiếm khi cần. Không làm được `UNIQUE`, khoảng hay `ORDER BY` — B-tree làm được tất cả. Đáng thử khi chỉ tra `=` trên khóa dài |
 | **SP-GiST** | Dữ liệu phân vùng không gian | Bỏ qua |
 
 ### GIN — index cho "nhiều giá trị trong một ô"
@@ -245,7 +245,7 @@ CREATE INDEX key_token_used_tokens_used_at_brin
   ON key_token_used_tokens USING brin (used_at);
 ```
 
-Với bảng `orders` thì BRIN **cũng** hoạt động tốt cho `created_at` (đơn hàng cũng append theo thời gian), nhưng B-tree vẫn thường tốt hơn vì bạn cần tìm chính xác. Dùng BRIN khi bảng lớn và query là "khoảng thời gian rộng".
+Với bảng `orders` **thật** của dự án, BRIN trên `created_at` có thể hoạt động (đơn hàng append theo thời gian) — nhưng B-tree vẫn thường tốt hơn vì bạn cần tìm chính xác. **Bẫy trên DB thực hành:** seed sinh `placed_at` ngẫu nhiên, nên thứ tự vật lý không liên quan tới thời gian (`pg_stats.correlation` ≈ 0) và BRIN trên `orders.placed_at` **gần như vô dụng** — mọi block range đều "có thể chứa" mọi ngày. Đó là bài học rất đáng giá: BRIN không hỏi dữ liệu *là gì*, nó hỏi dữ liệu *nằm ở đâu*. Thí nghiệm đầy đủ ở [Storage, index và WAL](../3-engine-internals/04-storage-index-wal.md).
 
 ---
 
@@ -526,7 +526,7 @@ WHERE placed_at >= '2026-01-15' AND placed_at < '2026-01-16'   -- ✅
 ```
 Cách viết lại này (gọi là *sargable*) thường tốt hơn thêm index — nó dùng được index có sẵn.
 
-**⏸️ THỰC HÀNH 7.1** — ngày cụ thể trong DB thực hành phụ thuộc lúc bạn seed, nên lấy ngày có đơn mới nhất vào biến `psql`:
+**⏸️ THỰC HÀNH 7.1** — lấy ngày có đơn mới nhất vào biến `psql` để dùng cùng mốc khi đổi bộ dữ liệu:
 
 ```sql
 CREATE INDEX ord_lab_placed ON ord_lab (placed_at);
@@ -910,9 +910,7 @@ SELECT count(*) AS so_shop, min(n) AS it_nhat, max(n) AS nhieu_nhat
 FROM (SELECT shop_id, count(*) AS n FROM prod_lab GROUP BY shop_id) t;
 ```
 
-→ **Phải thấy:** `INSERT 0 500000` trong vài giây; `so_shop = 200`, mỗi shop khoảng **2.300–2.700** sản phẩm (dữ liệu ngẫu nhiên, số của bạn sẽ khác chút). Khoảng 75% là `published`.
-
-**Cái bẫy cần biết:** nhiều người viết `(SELECT id FROM shops ORDER BY random() LIMIT 1)` để "chọn shop ngẫu nhiên". Subquery đó **không tham chiếu gì tới hàng hiện tại**, nên PostgreSQL chạy nó **một lần** (`InitPlan` trong `EXPLAIN`) và dùng cùng kết quả cho mọi hàng: 500.000 sản phẩm đổ hết vào một shop, và mọi thí nghiệm sau đó sai. Tự kiểm:
+**Thử đối chiếu:** nhiều người viết `(SELECT id FROM shops ORDER BY random() LIMIT 1)` để "chọn shop ngẫu nhiên". Subquery đó chạy mấy lần và trả bao nhiêu shop khác nhau? Tự kiểm:
 
 ```sql
 SELECT count(DISTINCT s) FROM (
@@ -921,9 +919,17 @@ SELECT count(DISTINCT s) FROM (
 ) t;
 ```
 
+`generate_series` là công cụ bạn sẽ dùng suốt. Tự viết thêm cho bảng khác nếu cần (ví dụ nhân `order_items` lên 2 triệu hàng trong một bản sao).
+
+<details><summary>Đáp án</summary>
+
+→ **Phải thấy:** `INSERT 0 500000` trong vài giây; `so_shop = 200`, mỗi shop khoảng **2.300–2.700** sản phẩm (dữ liệu ngẫu nhiên, số của bạn sẽ khác chút). Khoảng 75% là `published`.
+
 → **Phải thấy:** `1`. Biểu thức `random()` đặt **trực tiếp** trong danh sách `SELECT` (như khối trên) thì được tính lại cho mỗi hàng.
 
-`generate_series` là công cụ bạn sẽ dùng suốt. Tự viết thêm cho bảng khác nếu cần (ví dụ nhân `order_items` lên 2 triệu hàng trong một bản sao).
+Fixture đúng có 500.000 hàng rải qua 200 shop. Subquery chọn shop không tương quan có thể tính một lần và dùng cùng ID cho cả lô. Giữ biểu thức ngẫu nhiên ở đầu ra trực tiếp để chọn mỗi hàng, hoặc dùng `1 + (g % 200)` với `generate_series` nếu cần phân bố đều có thể lặp lại. `ANALYZE` sau khi nạp rồi kiểm tra mỗi shop có dữ liệu trước khi đo query.
+
+</details>
 
 ### Bài 2 — Đo trước và sau (⭐ bài học nền tảng)
 
@@ -947,7 +953,7 @@ Rồi chạy thêm ở trạng thái 2 và 3 một biến thể đọc "trang s�
 
 Nộp một bảng: `index nào | thời gian | buffers | node chính`. **Giải thích chênh lệch bằng luật leftmost prefix.** Nếu bạn giải thích được, bạn đã hiểu mục 2–3.
 
-<details><summary>Đáp số (máy kiểm chứng, đo 3 lần)</summary>
+<details><summary>Đáp án (máy kiểm chứng, đo 3 lần)</summary>
 
 | Trạng thái | Node chính | Buffers | Thời gian |
 | --- | --- | ---: | ---: |
@@ -975,7 +981,7 @@ DROP INDEX t1, t2;
 ```
 Chênh bao nhiêu? Có khớp tỷ lệ published/tổng không?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Máy kiểm chứng: `t1` **15 MB**, `t2` **11 MB**, `ty_le_kich_thuoc = 0.75`, `ty_le_published = 0.75`. Khớp: partial index chỉ chứa hàng thỏa `WHERE`, nên kích thước tỷ lệ thuận với số hàng đó. Nếu 95% sản phẩm là draft (shop mới lên sàn), partial index nhỏ hơn 20 lần.
 
@@ -998,7 +1004,7 @@ VACUUM prod_lab;
 ```
 Tìm dòng `Index Only Scan` và `Heap Fetches` ở cả ba lần. **Giải thích.**
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Máy kiểm chứng (shop 42 có ~2.400 sản phẩm):
 
@@ -1024,7 +1030,7 @@ ANALYZE cust_lab;
 ```
 Index trên `(email)` và index trên `(lower(email))`, hai dạng query: bốn tổ hợp. Lập bảng kết quả.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 | | Query `email = ...` | Query `lower(email) = ...` |
 | --- | --- | --- |
@@ -1061,7 +1067,7 @@ CREATE INDEX ON tax_lab (status, shop_id, updated_at);
 ```
 Chậm hơn bao nhiêu lần? Con số này là thứ bạn cần nhớ khi ai đó nói "thêm index thì có mất gì đâu".
 
-<details><summary>Đáp số (máy kiểm chứng)</summary>
+<details><summary>Đáp án (máy kiểm chứng)</summary>
 
 Chỉ PK: **~170–200 ms**. PK + 6 index: **~1,8 s**. Chậm **khoảng 9–10 lần** cho cùng 100.000 hàng. Index trên `name` (text, collation `en_US`) là cái đắt nhất trong sáu cái: so sánh chuỗi theo collation tốn hơn nhiều so với so sánh số. Máy bạn sẽ ra số tuyệt đối khác, nhưng tỷ lệ phải cùng cỡ.
 
@@ -1091,7 +1097,7 @@ Tìm và sửa **ba** vấn đề. Gợi ý theo thứ tự:
 
 Nộp: EXPLAIN trước, EXPLAIN sau, và giải thích từng thay đổi.
 
-<details><summary>Đáp số (máy kiểm chứng)</summary>
+<details><summary>Đáp án (máy kiểm chứng)</summary>
 
 - **Trước:** cost ước tính khoảng **2.700 tỷ**. `Nested Loop Left Join` với `Join Filter: (ANY (oi.sku_id = (SubPlan 1).col1))`, bên trong là `Materialize` của 750.000 dòng `order_items`, và `SubPlan 1` là một `Seq Scan on skus` 50.000 hàng, chạy lại cho mỗi cặp. Node quét `products` ước tính `rows≈6667` (đúng 1/3 bảng: selectivity mặc định cho `>=` trên biểu thức) trong khi thực tế khoảng 2.600.
 - **Sau** (điều kiện `p.created_at >= :'tu_ngay'`, hai `LEFT JOIN` bằng `=`): ước tính `rows≈2700` sát thực tế, plan là hai `Hash Right Join`, chạy **~120 ms**. Node riêng đắt nhất là `Seq Scan on order_items` (750.000 hàng, ~8.600 page).
@@ -1109,6 +1115,20 @@ Lập bảng cho **mọi** query bạn biết mình sẽ chạy:
 Rồi rà lại và **hợp nhất**: index nào là prefix của index khác → xóa. Đích đến: **ít index nhất phục vụ được mọi query**.
 
 Cuối cùng, tự kiểm: mọi cột FK đã có index chưa? (Nhắc lại module [Khóa và ràng buộc](../2-data-modeling/04-constraints-and-keys.md) mục 6 — đây là chỗ hay quên nhất.)
+
+<details><summary>Đáp án</summary>
+
+| Truy vấn | Index ứng viên | Khi kiểm tra lại |
+| --- | --- | --- |
+| Đơn gần đây của shop | `orders (shop_id, placed_at DESC, id DESC)` | Có lọc shop và phân trang theo thời gian. |
+| Dòng của một đơn | `order_items (order_id)` | FK phía con này chưa mặc nhiên được index. |
+| Review mới của sản phẩm | `reviews (product_id, created_at DESC, id DESC)` | Hữu ích cho lọc theo sản phẩm và top-N. |
+| Tồn của một SKU | PK `inventories (sku_id)` | Tận dụng index PK đã có. |
+| Sản phẩm đang bán theo shop | `products (shop_id, id) WHERE status = 'published' AND deleted_at IS NULL` | Query phải có điều kiện tương thích với predicate. |
+
+Chỉ gộp index khi index còn lại phục vụ thứ tự, toán tử, predicate và ràng buộc cần giữ. Index ngắn hơn có thể vẫn đáng giữ nếu nó thực thi UNIQUE riêng hoặc phục vụ nhu cầu đo được. Rà FK theo các cột đầu của index để cân nhắc JOIN và xóa/cập nhật ở bảng cha.
+
+</details>
 
 ### Bài 6 — Thí nghiệm với BRIN
 
@@ -1160,7 +1180,7 @@ VACUUM ANALYZE token_log_lab;
 
 BRIN còn tốt không?
 
-<details><summary>Đáp số (máy kiểm chứng)</summary>
+<details><summary>Đáp án (máy kiểm chứng)</summary>
 
 Kích thước: bảng **403 MB**, BRIN **32 kB**, B-tree **107 MB** (BRIN nhỏ hơn khoảng 3.000 lần).
 
@@ -1189,4 +1209,4 @@ BRIN "thắng" khoảng rộng không phải vì nhanh hơn (thời gian ngang n
 
 ---
 
-**Tiếp theo:** hết phần lõi L3. Sang [L4 · DDL và Migration](../6-operations/01-ddl-and-migrations.md): thay đổi schema mà không sập production.
+**Tiếp theo:** [Đo workload và tìm nút thắt](./02-measuring-workloads.md) — bạn đã biết sửa một query chậm; giờ học cách tìm ra *query nào* đáng sửa, đo cho đúng bằng `pg_stat_statements` và `pgbench`, và vì sao tăng pool lại làm mọi thứ chậm hơn. Sau đó là hết phần lõi L3, sang [L4 · DDL và Migration](../6-operations/01-ddl-and-migrations.md).

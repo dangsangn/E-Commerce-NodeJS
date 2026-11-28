@@ -34,11 +34,15 @@
 | Chữ | Nghĩa | Ví dụ trong dự án |
 | --- | --- | --- |
 | **A**tomicity | Hoặc tất cả, hoặc không gì | Trừ tồn kho + tạo đơn + xóa giỏ: nếu tạo đơn fail, tồn kho **phải** hoàn nguyên |
-| **C**onsistency | Mọi constraint luôn đúng, trước và sau transaction | `stock >= 0` không bao giờ bị vi phạm, kể cả giữa transaction |
-| **I**solation | Transaction đồng thời không thấy trạng thái dở dang của nhau | Hai người cùng mua SKU cuối cùng: chỉ một người thành công |
-| **D**urability | Đã commit là đã ghi, kể cả mất điện ngay sau đó | Đơn hàng đã xác nhận không biến mất khi server crash |
+| **C**onsistency | Đi từ trạng thái hợp lệ sang trạng thái hợp lệ — constraint không bao giờ bị vi phạm khi commit | `CHECK (stock_on_hand >= 0)`: không transaction nào commit được tồn kho âm |
+| **I**solation | Transaction đồng thời không giẫm lên nhau — **mức độ** "không giẫm" do isolation level quyết định | Hai người cùng mua SKU cuối cùng: chỉ một người thắng (nếu bạn viết đúng cách ở mục 5) |
+| **D**urability | Đã báo commit là đã ghi, kể cả mất điện ngay sau đó | Đơn hàng đã xác nhận không biến mất khi server crash — nó được dựng lại từ WAL |
 
-Ba chữ đầu khá trực quan. **Isolation là chữ khó nhất và là toàn bộ nội dung module này** — vì "không thấy trạng thái dở dang của nhau" có **nhiều mức độ**, và bạn phải chọn mức.
+> **Mẹo nhớ:** A = *tất cả hoặc không gì* · C = *luật không bao giờ gãy* · I = *không giẫm chân nhau* · D = *đã hứa là giữ*.
+>
+> **Chú thích cho người kỹ tính:** hầu hết constraint được kiểm **ngay lúc từng câu ghi**, nhưng constraint `DEFERRABLE` (ví dụ FK trì hoãn) chỉ kiểm **lúc commit** — nên giữa transaction bạn được chèn hàng con trước, hàng cha sau. Còn "đã hứa là giữ" đúng với cấu hình mặc định (`fsync`, `synchronous_commit = on`) và ổ đĩa không nói dối về việc flush; tắt `synchronous_commit` là bạn đổi một chút độ bền lấy tốc độ, chủ động.
+
+Ba chữ đầu khá trực quan. **Isolation là chữ khó nhất và là toàn bộ nội dung module này** — vì "không giẫm chân nhau" có **nhiều mức độ**, và bạn phải chọn mức.
 
 ---
 
@@ -104,7 +108,7 @@ Hai `SELECT` giống hệt nhau trong **cùng một transaction** trả về hai
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 ```
 
-Mọi câu lệnh thấy dữ liệu như lúc **câu lệnh đầu tiên** của transaction bắt đầu (không phải lúc `BEGIN`: snapshot chỉ được chụp khi có câu lệnh đầu tiên). Hai `SELECT` giống nhau luôn trả cùng kết quả.
+Snapshot dữ liệu từ các transaction khác được chụp ở **câu lệnh đầu tiên ngoài nhóm điều khiển transaction**. Bạn vẫn thấy các thay đổi do mình ghi trong transaction đó. Hãy thử đọc tồn kho, tự `UPDATE` một đơn vị rồi đọc lần nữa trong cùng transaction. Lần đọc sau thấy số mới của bạn.
 
 Cái giá: nếu bạn `UPDATE` một hàng đã bị transaction khác sửa và commit, bạn nhận lỗi:
 ```
@@ -199,15 +203,21 @@ UPDATE inventories
 SET stock_reserved = stock_reserved + $2,
     updated_at = now()
 WHERE sku_id = $1
-  AND stock_on_hand - stock_reserved >= $2     -- ← điều kiện Ở TRONG câu UPDATE
+  AND $2::integer > 0
+  AND stock_on_hand - stock_reserved >= $2
 RETURNING stock_on_hand - stock_reserved AS remaining;
 ```
 
 Tầng application:
 ```typescript
-const { rowCount, rows } = await client.query(sql, [skuId, qty])
+if (!Number.isInteger(qty) || qty < 1 || qty > 2_147_483_647) {
+  throw new RangeError('Số lượng phải là số nguyên dương trong phạm vi PostgreSQL integer')
+}
+const { rowCount } = await client.query(sql, [skuId, qty])
 if (rowCount === 0) throw new OutOfStockError(skuId)
 ```
+
+**Đoán trước:** nếu tồn khả dụng là 2, câu SQL trả bao nhiêu hàng với số lượng `0`, `-1`, `3` và `2`? Chạy lần lượt trong một `BEGIN`, đọc tồn sau mỗi lần, rồi `ROLLBACK`. Ba lần đầu trả 0 hàng. Lần cuối trả 1 hàng với `remaining = 0`. Tầng ứng dụng phân biệt số lượng sai và hết hàng.
 
 **Vì sao nó đúng:** một câu `UPDATE` là **nguyên tử**. Postgres tự lock hàng khi ghi, và điều kiện `WHERE` được đánh giá **trên dữ liệu mới nhất** (ở Read Committed, `UPDATE` đọc lại hàng sau khi lấy được lock — hành vi này gọi là *EvalPlanQual*). Không có khoảng trống giữa "kiểm tra" và "ghi", vì chúng là **cùng một hành động**.
 
@@ -584,37 +594,50 @@ Server (bảng bổ sung, chạy được trên DB thực hành; production dùn
 
 ```sql
 CREATE TABLE idempotency_keys (
-  key           text        PRIMARY KEY,
+  key           text        NOT NULL,
   customer_id   bigint      NOT NULL REFERENCES customers (id) ON DELETE CASCADE,
   request_hash  text        NOT NULL,
   response      jsonb,
-  status        text        NOT NULL DEFAULT 'in_progress'
-                CHECK (status IN ('in_progress', 'completed', 'failed')),
+  response_code integer,
   created_at    timestamptz NOT NULL DEFAULT now(),
-  expires_at    timestamptz NOT NULL DEFAULT now() + interval '24 hours'
+  PRIMARY KEY (customer_id, key),
+  CHECK ((response IS NULL) = (response_code IS NULL))
 );
 ```
 
-Luồng xử lý:
+Lấy `customer_id` từ phiên đăng nhập. Mỗi thao tác checkout có một key, dùng lại key đó khi timeout hoặc gửi lại cùng thao tác. Tính hash từ payload nghiệp vụ chuẩn hóa. Tất cả bước dưới đây dùng **một connection và một transaction `READ COMMITTED`**.
 
 ```
-1. INSERT INTO idempotency_keys (key, customer_id, request_hash)
+1. INSERT INTO idempotency_keys (customer_id, key, request_hash)
    VALUES ($1, $2, $3)
-   ON CONFLICT (key) DO NOTHING
+   ON CONFLICT (customer_id, key) DO NOTHING
    RETURNING key;
 
-2. Nếu RETURNING trả về hàng → đây là request MỚI → xử lý
-   Nếu KHÔNG trả về hàng     → đã thấy key này trước đó → đi bước 3
+2. Có hàng → thực hiện checkout, ghi outbox và lưu response vào cùng hàng key.
+             COMMIT thành công rồi mới trả response.
+             Có lỗi → ROLLBACK cả đơn lẫn key.
 
-3. SELECT status, response, request_hash FROM idempotency_keys WHERE key = $1;
-   ├── status = 'completed'   → trả về response đã lưu (200, không tạo đơn mới)
-   ├── status = 'in_progress' → trả 409 Conflict "đang xử lý, thử lại sau"
-   └── request_hash khác      → trả 422 "key đã dùng cho request khác"
-
-4. Sau khi xử lý xong: UPDATE ... SET status='completed', response=$2
+3. Không có hàng → dùng câu SELECT RIÊNG:
+   SELECT request_hash, response_code, response
+   FROM idempotency_keys WHERE customer_id = $1 AND key = $2;
+   ├── hash khác → kết thúc transaction, trả 422
+   └── hash giống → kết thúc transaction, trả mã và body đã lưu
 ```
 
-Bước kiểm `request_hash` là chi tiết quan trọng mà nhiều triển khai bỏ qua: nó chống việc client dùng lại key cho một request **khác nội dung** — hoặc do bug, hoặc do cố ý.
+Bước kiểm `request_hash` là chi tiết quan trọng mà nhiều triển khai bỏ qua: nó chống việc client dùng lại key cho một request **khác nội dung** — do bug, hoặc cố ý. Không có nó, "mua 1 áo" và "mua 10 áo" cùng key sẽ nhận chung một response, và khách tưởng mình đã đặt 10 cái.
+
+Còn chuyện hai request **cùng lúc** thì sao? Mẹo nằm ở chỗ INSERT key và tạo đơn ở **cùng một transaction**: unique index biến request thứ hai thành người xếp hàng. Khi A đang chạy, B dùng cùng key sẽ chờ kết quả ở unique index. Nếu A commit, B đọc response của A ở câu `SELECT` tiếp theo. Nếu A rollback, B có thể chèn key và xử lý. Nếu xóa key theo chính sách lưu trữ, lần gửi lại sau hạn có thể được xử lý như thao tác mới.
+
+**Diễn tập gửi lại đơn.** Sau khi tạo bảng bổ sung, mở hai phiên trên lab. Dùng một key mới cho mỗi lượt.
+
+| Nhịp | Phiên A | Phiên B |
+| --- | --- | --- |
+| 1 | `BEGIN;` rồi chèn `(1, 'retry-01', 'hash-01')` theo bước 1 | |
+| 2 | Giữ transaction mở | `BEGIN;` rồi chèn cùng bộ giá trị theo bước 1. Dự đoán trước câu này chờ hay trả ngay |
+| 3 | `UPDATE idempotency_keys SET response_code = 201, response = '{"orderId":101}' WHERE customer_id = 1 AND key = 'retry-01'; COMMIT;` | Câu chèn trả 0 hàng |
+| 4 | | Chạy câu đọc ở bước 3 với khách 1 và key trên. Kỳ vọng hash cũ, mã 201, order 101. Sau đó `COMMIT;` |
+
+Đổi lượt 3 thành `ROLLBACK` với một key khác. B lúc này nhận được key và có thể xử lý, rồi rollback để dọn lượt thử. Thử thêm khách 2 dùng cùng key. Khóa ghép cho phép khách 2 có hàng riêng. Sau bài, xóa các hàng của lượt thử hoặc drop bảng bổ sung nếu vừa tạo riêng để luyện.
 
 `ON CONFLICT DO NOTHING ... RETURNING` (module [Mẫu truy vấn nâng cao](../1-sql-foundations/09-advanced-query-patterns.md) mục 8) là cách nguyên tử để làm bước 1–2. Không có nó, mẫu "SELECT rồi INSERT" có đúng cái race condition mà ta đang cố chống.
 
@@ -629,7 +652,9 @@ Bước kiểm `request_hash` là chi tiết quan trọng mà nhiều triển kh
 > - Placeholder viết dạng `$user_id`, `$qty` cho dễ đọc — PostgreSQL thật dùng `$1`, `$2`, `$3`… đánh số lại từ đầu cho **mỗi** câu lệnh
 > - `...` là phần lược bớt cho gọn (danh sách cột, danh sách giá trị)
 >
-> Mục đích của đoạn này là cho bạn thấy **thứ tự các bước và lý do từng bước**, không phải để copy-dán. Bản chạy được là [bài tập 4](#14-bài-tập).
+> Dùng sơ đồ này để triển khai và test ở [bài tập 4](#14-bài-tập).
+
+Áp dụng bước chèn key ở mục 9 ngay sau `BEGIN`. Chỉ nhánh chèn được key mới tiếp tục qua B0–B9. Lưu response vào hàng key trước `COMMIT`. Các thao tác sửa giỏ cần cùng khóa và kiểm tra giỏ còn `active` sau khi lấy khóa để giỏ dùng cho checkout có trạng thái nhất quán.
 
 ```sql
 BEGIN;
@@ -657,6 +682,7 @@ ORDER BY ci.sku_id;        -- ⚠️ THỨ TỰ CỐ ĐỊNH — mục 7
 UPDATE inventories
 SET stock_reserved = stock_reserved + $qty
 WHERE sku_id = $sku_id
+  AND $qty > 0
   AND stock_on_hand - stock_reserved >= $qty
 RETURNING stock_on_hand - stock_reserved AS remaining;
 -- rowCount = 0 → ROLLBACK toàn bộ, trả lỗi "SKU X hết hàng"
@@ -752,7 +778,10 @@ async function withTransaction<T>(
   try {
     await client.query('BEGIN')
     const result = await fn(client)
-    await client.query('COMMIT')
+    const commit = await client.query('COMMIT')
+    if (commit.command !== 'COMMIT') {
+      throw new Error('PostgreSQL đã rollback transaction')
+    }
     return result
   } catch (err) {
     // ROLLBACK cũng có thể fail (mất mạng, server restart) → connection đã hỏng
@@ -884,21 +913,24 @@ WHERE id IN (
   LIMIT 100
   FOR UPDATE SKIP LOCKED          -- ← nhiều worker song song, mục 6
 )
-RETURNING id, event_type, payload;
+RETURNING id, attempts, event_type, payload;
 
 -- Bước 2: publish lên Kafka, NGOÀI transaction (sắp lại theo id ở app: RETURNING không giữ thứ tự)
 
--- Bước 3: ĐÁNH DẤU đã gửi (transaction ngắn)
-UPDATE outbox_events SET published_at = now() WHERE id = ANY($1);
+-- Bước 3: chỉ gửi về cặp (id, attempts) đã được broker xác nhận
+UPDATE outbox_events e
+SET published_at = now()
+FROM unnest($1::bigint[], $2::integer[]) AS ack(id, attempt)
+WHERE e.id = ack.id AND e.attempts = ack.attempt AND e.published_at IS NULL;
 ```
 
-Worker chết giữa bước 2 và 3 thì sao? Sau 5 phút, lô đó được worker khác nhận lại và publish **lần nữa**. Đó là cái giá, và nó dẫn tới mục ngay dưới.
+Worker chết giữa bước 2 và 3 thì sao? Sau 5 phút, worker khác có thể nhận lại và gửi **lần nữa**. Giá trị `attempts` giúp lượt cũ tránh đánh dấu nhầm lượt mới khi thời hạn nhận lô đã qua. Dùng cùng event ID trong thông điệp để consumer nhận ra bản phát lại.
 
 ### Đảm bảo mà bạn nhận được
 
-Outbox cho **at-least-once delivery**: event **sẽ** được publish, ít nhất một lần. Nó **không** cho exactly-once — nếu worker publish xong rồi crash trước khi `UPDATE`, event được publish lại.
+Outbox lưu sự kiện cùng với thay đổi nghiệp vụ. Khi worker tiếp tục thử và broker phục hồi, sự kiện chưa xác nhận có thể được gửi lại cho tới khi thành công. Đây là mô hình **at-least-once**. Theo dõi backlog, số lần thử và tuổi của event cũ nhất để phát hiện luồng ngừng tiến triển.
 
-Nghĩa là: **consumer phải idempotent**. Đây là điều bắt buộc và không tránh được — không có hệ thống phân tán nào cho exactly-once thật sự. Consumer nên lưu lại event id đã xử lý, hoặc thiết kế xử lý sao cho chạy hai lần cho cùng kết quả.
+Consumer nên **idempotent**. Một cách là ghi event ID đã xử lý và áp dụng hiệu ứng dữ liệu trong cùng transaction. Với tác vụ ngoài DB, dùng cơ chế idempotency của dịch vụ đích nếu có. Thử phát lại cùng event ID và kiểm kết quả nghiệp vụ chỉ thay đổi một lần.
 
 `ORDER BY id` cho thứ tự **gần đúng**, không chặt. Hai lý do: (1) `id` được cấp lúc `INSERT`, không phải lúc `COMMIT`. Transaction cấp id 101 có thể commit **trước** transaction cấp id 100, nên worker có thể thấy và publish 101 khi 100 chưa xuất hiện; (2) nhiều worker song song với `SKIP LOCKED` thì không có thứ tự toàn cục. Nếu bạn cần thứ tự chặt theo aggregate (mọi event của cùng một đơn phải đúng thứ tự), dùng `aggregate_id` làm partition key khi publish lên Kafka **và** để consumer kiểm tra phiên bản/thời điểm của aggregate, thay vì tin vào thứ tự đến.
 
@@ -990,8 +1022,6 @@ COMMIT;
 SELECT stock_on_hand, stock_reserved FROM inv_lab WHERE sku_id = 139;
 ```
 
-→ **Phải thấy:** `UPDATE` của Session 2 **treo** cho tới khi Session 1 `COMMIT`, rồi trả `UPDATE 1` bình thường. Cả hai `COMMIT` thành công. Câu cuối: `stock_on_hand = 1, stock_reserved = 1`. · **Ý nghĩa:** hai khách đều được báo "đặt hàng thành công", nhưng kho chỉ ghi nhận **một** lượt giữ hàng. Lock có chặn: Session 2 phải chờ. Nhưng chờ xong, nó ghi đè bằng con số đã tính từ dữ liệu **cũ**. Lock không cứu được bạn khi phép tính nằm ở app. Đây chính là lost update ở mục 4, không lỗi, không cảnh báo.
-
 **Phần B — làm cách đúng (atomic UPDATE), xem nó chặn:**
 
 ```text
@@ -1009,8 +1039,6 @@ UPDATE inv_lab
 COMMIT;
                                           COMMIT;
 ```
-
-→ **Phải thấy:** Session 1 `UPDATE 1`. Session 2 treo, và ngay khi Session 1 `COMMIT` thì trả **`UPDATE 0`**. Kiểm tra lại: `stock_reserved = 1`. · **Ý nghĩa:** Session 2 chờ xong thì **đọc lại** hàng mới nhất (EvalPlanQual, mục 5), thấy còn 0 nên điều kiện sai, không ghi gì. App thấy `rowCount = 0` và báo "hết hàng". Một khách mua được, một khách bị từ chối: đúng.
 
 **Phần C — quên điều kiện, và constraint làm lưới an toàn:**
 
@@ -1032,16 +1060,12 @@ COMMIT;
 SELECT stock_on_hand, stock_reserved FROM inv_lab WHERE sku_id = 139;
 ```
 
-→ **Phải thấy:** cả hai thành công, và `stock_reserved = 2` > `stock_on_hand = 1`. Lần này không mất update nào (cộng dồn đúng), nhưng giữ hàng **vượt** tồn kho, lặng lẽ.
-
 Giờ thêm constraint mà bảng gốc `inventories` vẫn có:
 
 ```sql
 ALTER TABLE inv_lab ADD CONSTRAINT inv_lab_reserved_le_on_hand
   CHECK (stock_reserved <= stock_on_hand);
 ```
-
-→ **Phải thấy:** **lỗi** `check constraint "inv_lab_reserved_le_on_hand" of relation "inv_lab" is violated by some row`. Postgres không cho thêm constraint khi dữ liệu **đã** sai. (Ở production, đây là lúc bạn phát hiện bug đã chạy mấy tháng.)
 
 Sửa dữ liệu, thêm lại constraint, rồi chạy lại đúng kịch bản "quên điều kiện" ở trên:
 
@@ -1051,9 +1075,32 @@ ALTER TABLE inv_lab ADD CONSTRAINT inv_lab_reserved_le_on_hand
   CHECK (stock_reserved <= stock_on_hand);
 ```
 
-→ **Phải thấy:** lần này `UPDATE` của Session 2 treo, rồi khi Session 1 `COMMIT` thì báo **lỗi** `new row for relation "inv_lab" violates check constraint "inv_lab_reserved_le_on_hand"` (`DETAIL: Failing row contains (139, 1, 2)`). `COMMIT` của Session 2 in ra **`ROLLBACK`**. Kiểm tra lại: `stock_reserved = 1`. · **Ý nghĩa:** atomic UPDATE chỉ đúng khi **mọi** chỗ trong code đều viết đủ điều kiện. Constraint thì đúng với **mọi** câu ghi, kể cả câu của người mới vào team, script migration, hay thao tác tay trong `psql`. Nó không thay cho atomic UPDATE (khách vẫn nhận lỗi 500 thay vì "hết hàng" đẹp đẽ), nhưng nó biến "dữ liệu sai lặng lẽ" thành "lỗi ồn ào". Và để ý dòng `COMMIT` → `ROLLBACK`: transaction đã lỗi thì `COMMIT` không báo lỗi mà âm thầm hủy, nên code phải kiểm tra lỗi ở **từng câu** ([mục 11, bẫy 4](#11-transaction-trong-nodejs--những-cái-bẫy)).
-
 > Bài này mất 15 phút và nó là bài dạy nhiều nhất trong toàn bộ bộ tài liệu. Đừng đọc — **làm**.
+
+<details><summary>Đáp án</summary>
+
+→ **Phải thấy:** `UPDATE` của Session 2 **treo** cho tới khi Session 1 `COMMIT`, rồi trả `UPDATE 1` bình thường. Cả hai `COMMIT` thành công. Câu cuối: `stock_on_hand = 1, stock_reserved = 1`. · **Ý nghĩa:** hai khách đều được báo "đặt hàng thành công", nhưng kho chỉ ghi nhận **một** lượt giữ hàng. Lock có chặn: Session 2 phải chờ. Nhưng chờ xong, nó ghi đè bằng con số đã tính từ dữ liệu **cũ**. Lock không cứu được bạn khi phép tính nằm ở app. Đây chính là lost update ở mục 4, không lỗi, không cảnh báo.
+
+→ **Phải thấy:** Session 1 `UPDATE 1`. Session 2 treo, và ngay khi Session 1 `COMMIT` thì trả **`UPDATE 0`**. Kiểm tra lại: `stock_reserved = 1`. · **Ý nghĩa:** Session 2 chờ xong thì **đọc lại** hàng mới nhất (EvalPlanQual, mục 5), thấy còn 0 nên điều kiện sai, không ghi gì. App thấy `rowCount = 0` và báo "hết hàng". Một khách mua được, một khách bị từ chối: đúng.
+
+→ **Phải thấy:** cả hai thành công, và `stock_reserved = 2` > `stock_on_hand = 1`. Lần này không mất update nào (cộng dồn đúng), nhưng giữ hàng **vượt** tồn kho, lặng lẽ.
+
+→ **Phải thấy:** **lỗi** `check constraint "inv_lab_reserved_le_on_hand" of relation "inv_lab" is violated by some row`. Postgres không cho thêm constraint khi dữ liệu **đã** sai. (Ở production, đây là lúc bạn phát hiện bug đã chạy mấy tháng.)
+
+→ **Phải thấy:** lần này `UPDATE` của Session 2 treo, rồi khi Session 1 `COMMIT` thì báo **lỗi** `new row for relation "inv_lab" violates check constraint "inv_lab_reserved_le_on_hand"` (chi tiết cho thấy SKU 139, tồn 1 và đã giữ 2). `COMMIT` của Session 2 in ra **`ROLLBACK`**. Kiểm tra lại: `stock_reserved = 1`. · **Ý nghĩa:** atomic UPDATE chỉ đúng khi **mọi** chỗ trong code đều viết đủ điều kiện. Constraint thì đúng với **mọi** câu ghi, kể cả câu của người mới vào team, script migration, hay thao tác tay trong `psql`. Nó không thay cho atomic UPDATE (khách vẫn nhận lỗi 500 thay vì "hết hàng" đẹp đẽ), nhưng nó biến "dữ liệu sai lặng lẽ" thành "lỗi ồn ào". Và để ý dòng `COMMIT` → `ROLLBACK`: transaction đã lỗi thì `COMMIT` không báo lỗi mà âm thầm hủy, nên code phải kiểm tra lỗi ở **từng câu** ([mục 11, bẫy 4](#11-transaction-trong-nodejs--những-cái-bẫy)).
+
+Phần A ghi hai lần cùng giá trị 1 từ snapshot ở app. Hai request báo thành công nhưng chỉ có một lượt giữ hàng trong DB. Phần B kiểm tra lại số còn lại ngay trong câu UPDATE, nên sau khi chờ chỉ có một lệnh trả về hàng:
+
+```sql
+UPDATE inv_lab
+SET stock_reserved = stock_reserved + 1
+WHERE sku_id = 139 AND stock_on_hand - stock_reserved >= 1
+RETURNING stock_reserved;
+```
+
+App coi kết quả rỗng là hết hàng. Phần C cộng dồn nhưng thiếu điều kiện. Sau khi gắn CHECK và sửa fixture, lần cộng vượt tồn phải bị lỗi `23514` và transaction lỗi phải rollback.
+
+</details>
 
 ### Bài 2 — Isolation level bằng mắt
 
@@ -1088,7 +1135,7 @@ rồi Session 1 `COMMIT`, Session 2 `COMMIT`, và kiểm tra `SELECT sum(quantit
 
 Lập bảng 4 dòng × 3 cột. Bảng này bạn nên giữ lại — nó là bảng bạn sẽ tra khi thiết kế luồng mới.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 | Kịch bản | `READ COMMITTED` | `REPEATABLE READ` | `SERIALIZABLE` |
 | --- | --- | --- | --- |
@@ -1120,8 +1167,6 @@ UPDATE inv_lab SET stock_reserved =
 COMMIT;                                       COMMIT;
 ```
 
-→ **Phải thấy:** khoảng 1 giây sau lệnh cuối của Session 2 (`deadlock_timeout`), **một** trong hai session nhận `ERROR: deadlock detected` kèm `DETAIL: Process … waits for ShareLock on transaction …; blocked by process ….` (hai dòng, mỗi process một dòng); session còn lại chạy tiếp được. `COMMIT` của session bị hủy in ra `ROLLBACK`. · **Ý nghĩa:** Postgres không ngăn deadlock, nó **phát hiện** rồi hủy một bên. Đọc kỹ `DETAIL`: nó nói rõ ai chờ ai. Đây là thông báo lỗi bạn sẽ gặp ở production.
-
 **Phần B:** sửa bằng `ORDER BY sku_id`. Cả hai session cùng khóa các SKU cần dùng **trước**, theo cùng một thứ tự, dù danh sách đầu vào ngược nhau:
 
 ```text
@@ -1137,9 +1182,19 @@ COMMIT;
                                               COMMIT;
 ```
 
-→ **Phải thấy:** Session 2 **chờ** (không lỗi) cho tới khi Session 1 `COMMIT`, rồi trả về hai hàng `1, 2`. Không có deadlock. Chứng minh deadlock không còn xảy ra được — không chỉ "không xảy ra lần này" mà **giải thích vì sao nó không thể xảy ra**.
+Giải thích vì sao khóa theo cùng thứ tự loại được vòng chờ trong thí nghiệm này.
 
 **Phần C:** viết `withRetry` với backoff + jitter và test nó bằng cách cố tình gây deadlock trong lúc chạy.
+
+<details><summary>Đáp án</summary>
+
+→ **Phải thấy:** khoảng 1 giây sau lệnh cuối của Session 2 (`deadlock_timeout`), **một** trong hai session nhận `ERROR: deadlock detected` kèm `DETAIL: Process … waits for ShareLock on transaction …; blocked by process ….` (hai dòng, mỗi process một dòng); session còn lại chạy tiếp được. `COMMIT` của session bị hủy in ra `ROLLBACK`. · **Ý nghĩa:** Postgres không ngăn deadlock, nó **phát hiện** rồi hủy một bên. Đọc kỹ `DETAIL`: nó nói rõ ai chờ ai. Đây là thông báo lỗi bạn sẽ gặp ở production.
+
+→ **Phải thấy:** Session 2 **chờ** (không lỗi) cho tới khi Session 1 `COMMIT`, rồi trả về hai hàng `1, 2`. Không có deadlock. Chứng minh deadlock không còn xảy ra được — không chỉ "không xảy ra lần này" mà **giải thích vì sao nó không thể xảy ra**.
+
+Trong hai phiên, mỗi bên giữ một hàng và đòi hàng bên kia. PostgreSQL hủy một transaction với `40P01`. Bản sửa lấy các khóa hàng theo cùng thứ tự tăng `sku_id`. Nếu mọi writer dùng cùng quy tắc trên cùng tài nguyên, chu trình đòi khóa sẽ cần đi từ một khóa lớn về một khóa nhỏ, trái với quy tắc. Trên lỗi `40P01` hoặc `40001`, rollback rồi chạy lại **toàn bộ transaction** với số lần thử hữu hạn và backoff có jitter. Với lỗi khác, trả lỗi cho caller.
+
+</details>
 
 ### Bài 4 — Cài luồng checkout
 
@@ -1162,6 +1217,12 @@ Rồi **load test**:
 
 Nếu bạn ra 11 đơn thành công, có bug. Tìm nó. Đó là bài tập.
 
+<details><summary>Đáp án</summary>
+
+Lấy chỗ cho idempotency key bằng khóa duy nhất theo khách và lưu dấu vân tay payload. Khóa các SKU theo thứ tự rồi UPDATE có điều kiện và kiểm tra số hàng trả về. Ghi reservation, đơn và outbox bằng cùng client. Ném lỗi hết hàng khi thiếu bất kỳ SKU nào để rollback cả các lần giữ trước đó. Đặt retry ngoài transaction và để publisher thực hiện sau commit. Test 100 request có key riêng, xác nhận số đơn thành công, số reservation hợp lệ và `stock_reserved` cùng bằng 10. Gửi lại cùng key để đối chiếu đúng một đơn.
+
+</details>
+
 ### Bài 5 — Job dọn reservation hết hạn
 
 Dùng `inv_lab` và `inventory_reservations` ở phần [chuẩn bị](#chuẩn-bị-bảng-thí-nghiệm). Viết job dùng `SKIP LOCKED`:
@@ -1174,6 +1235,31 @@ Câu hỏi phải trả lời:
 1. Chạy 5 worker song song, làm sao đảm bảo không worker nào xử lý trùng?
 2. Nếu job crash sau khi update reservation nhưng trước khi update `stock_reserved`, chuyện gì xảy ra? (gợi ý: nếu cả hai trong một transaction thì không xảy ra — nhưng bạn có chắc code mình làm vậy?)
 3. Làm sao job này **idempotent** — chạy lại trên cùng dữ liệu không gây sai?
+
+<details><summary>Đáp án</summary>
+
+Trong mỗi transaction, chọn các reservation `held` đã hết hạn bằng `FOR UPDATE SKIP LOCKED` với LIMIT. Chuyển trạng thái và lấy dữ liệu qua `RETURNING sku_id, quantity`. Gom theo SKU để mỗi hàng tồn được UPDATE đúng một lần và trừ đúng tổng. Ví dụ với schema lab:
+
+```sql
+WITH picked AS (
+    SELECT id FROM inventory_reservations
+    WHERE status = 'held' AND expires_at < now()
+    ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED
+), expired AS (
+    UPDATE inventory_reservations r SET status = 'expired'
+    FROM picked WHERE r.id = picked.id
+    RETURNING r.sku_id, r.quantity
+), amounts AS (
+    SELECT sku_id, sum(quantity) AS quantity FROM expired GROUP BY sku_id
+)
+UPDATE inv_lab i
+SET stock_reserved = i.stock_reserved - a.quantity
+FROM amounts a WHERE i.sku_id = a.sku_id;
+```
+
+Mỗi worker giữ khóa riêng trên các reservation đã chọn. Nếu ghi thất bại, bản sửa trạng thái và tồn kho cùng rollback. Chạy lại chỉ thấy `held`, nên không trừ lần hai. Khi các worker có thể cập nhật cùng nhiều SKU, dùng quy tắc khóa hàng tồn chung với checkout hoặc retry lỗi deadlock ở biên transaction.
+
+</details>
 
 ### Bài 6 — Job đối soát cột cache
 
@@ -1195,6 +1281,12 @@ Trên DB thực hành, câu này trả về **hàng nghìn** dòng ngay từ đ�
 
 Ở hệ thống thật, nếu có dòng nào trả về, bạn có bug ở đâu đó. Job này nên chạy hằng ngày và **báo động** khi lệch. Đây là mẫu "trust but verify" — và nó là dấu hiệu của hệ thống được vận hành nghiêm túc.
 
+<details><summary>Đáp án</summary>
+
+Seed có tồn đã giữ sẵn và bảng reservation trống, nên câu đối soát ban đầu trả các SKU có `stock_reserved <> 0`. Trên fixture sạch, tạo một lượt `held` và một lượt `committed` đã hết TTL. Cả hai vẫn phải được tính cho tới khi có chuyển trạng thái trừ cache tương ứng. Sửa thử một giá trị cache trên fixture để chứng minh job cảnh báo đúng SKU và số lệch. Không tự reset giá trị trong job đối soát.
+
+</details>
+
 ### Bài 7 — Outbox
 
 Cài `outbox_events` + worker. Rồi test kịch bản lỗi:
@@ -1204,6 +1296,12 @@ Bảng `outbox_events` ở [mục 12](#12-outbox-pattern-cho-kafkarabbitmq) ch�
 2. Bật Kafka → worker phải publish event tồn đọng
 3. Kill worker giữa lúc publish → event phải được publish lại (at-least-once)
 4. Chứng minh consumer của bạn xử lý được event trùng
+
+<details><summary>Đáp án</summary>
+
+Ghi event với ID ổn định trong cùng transaction tạo đơn. Worker claim event theo trạng thái hoặc lease, publish và chỉ đánh dấu thành công sau ACK. Crash sau publish trước lúc đánh dấu có thể gửi lại cùng ID. Consumer dùng bảng `processed_events(event_id PRIMARY KEY)` và ghi dấu xử lý cùng transaction với side effect DB. Kiểm tra khi Kafka tắt đơn và event vẫn tồn tại, khi bật lại event được xử lý, và gửi cùng ID hai lần chỉ tạo một side effect.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

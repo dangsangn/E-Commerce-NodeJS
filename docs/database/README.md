@@ -2,7 +2,7 @@
 
 Thư mục học database, thiết kế cho người muốn đi **sâu và có hệ thống**, không phải tra cứu nhanh.
 
-Dùng PostgreSQL làm công cụ, dùng chính dự án E-Commerce này làm sân tập.
+Dùng PostgreSQL làm công cụ, dùng chính dự án E-Commerce này làm sân tập — học qua một shop có đơn hàng, tồn kho, khách hủy đơn và những cái bẫy thật, thay vì bảng `foo`/`bar`.
 
 ---
 
@@ -10,9 +10,10 @@ Dùng PostgreSQL làm công cụ, dùng chính dự án E-Commerce này làm sâ
 
 | Bạn là | Bắt đầu ở |
 | --- | --- |
-| 🌱 **Chưa từng viết SQL** | [labs/](./labs/) để dựng DB → **[Module 00 · SQL cơ bản](./1-sql-foundations/00-sql-basics.md)** → rồi theo [ROADMAP](./ROADMAP.md) |
+| 🌱 **Chưa từng viết SQL** | [Dựng lab](./labs/01-setup.md) → [Gian hàng ba phút](./labs/02-mini-sql.md) → [SQL cơ bản](./1-sql-foundations/00-sql-basics.md) |
 | 🎯 **Muốn học bài bản từ đầu** | **[ROADMAP.md](./ROADMAP.md)** — lộ trình 6 cấp độ, có bài kiểm tra đầu vào để bỏ qua phần đã biết |
 | ⚡ Muốn gõ SQL ngay | [labs/](./labs/) — dựng DB thực hành trong 15 phút |
+| 🧠 Học rồi mà hay quên | [24 câu ôn từ trí nhớ](./reference/03-recall-cards.md) — mỗi buổi 5 phút, che đáp án rồi tự trả lời |
 | 🗺️ Muốn hiểu dự án này trước | [Database diagram toàn dự án](./2-data-modeling/02-database-diagram.md) |
 | 🔧 Đang có vấn đề cụ thể | Bảng "Tra nhanh" phía dưới |
 
@@ -31,7 +32,7 @@ docs/database/
 ├── 4-transactions/         L3 · Giao dịch & đồng thời
 ├── 5-performance/          L3 · Hiệu năng
 ├── 6-operations/           L4 · Vận hành production
-├── 7-application/          L3 (module 01) · L5 (module 02–03) · Tích hợp ứng dụng
+├── 7-application/          L3 (module 01) · L5 (module 02) · Tích hợp ứng dụng
 ├── 8-specialized/          L5 · Kiểu dữ liệu & tính năng chuyên biệt
 │
 └── reference/              Tra cứu: bối cảnh dự án, checklist, câu hỏi phỏng vấn
@@ -44,7 +45,7 @@ Mỗi track có `README.md` riêng liệt kê module và trạng thái.
 Số thư mục là **nơi cất tài liệu**. Thứ tự học do **cấp độ L0→L5** trong [ROADMAP](./ROADMAP.md#4-chi-tiết-từng-cấp-độ) quyết định. Hai thứ này trùng nhau, trừ đúng một chỗ: module Node.js ở track 7 được học **ngay sau track 4**, vì bạn cần gọi được transaction từ code trước khi tối ưu hiệu năng.
 
 ```
-1 → 2 → 3 → 4 → 7/01 → 5 → 6 → 8 (+ 7/02–03)
+1 → 2 → 3 → 4 → 7/01 → 5 → 6 → 8 (+ 7/02)
 L0   L1   L2   └──── L3 ────┘   L4   └── L5 ──┘
 ```
 
@@ -89,21 +90,30 @@ Và mỗi tài liệu có **bài tập buộc bạn tự tạo ra lỗi** trư�
 
 ---
 
+## Một buổi học 45 phút
+
+Đọc nhiều mà không nhớ gì? Thường là vì chỉ *đọc*. Công thức dưới đây ép bạn *lấy kiến thức ra* khỏi đầu — đó mới là lúc trí nhớ được ghi.
+
+1. **5 phút · Ôn trước khi học.** Che tài liệu, trả lời một câu của buổi trước. Không nhớ? Tốt — chỗ đó chính là chỗ cần học lại.
+2. **10 phút · Đoán.** Đọc tình huống, **viết ra** kết quả bạn dự đoán (hoặc vẽ hai phiên đang chờ nhau) trước khi chạy gì cả.
+3. **20 phút · Chạy và phá.** Chạy thử, so với dự đoán. Rồi đổi đúng một biến: thêm một NULL, thêm một hàng hòa, thêm một phiên ghi đồng thời — xem cái gì gãy.
+4. **10 phút · Giải thích.** Viết một câu "vì sao kết quả là như vậy" bằng lời của bạn, và ghi lại điều bạn còn phân vân để mai ôn.
+
+Đoán sai ở bước 2 không phải thất bại — đó là khoảnh khắc đáng giá nhất của buổi học, vì não nhớ rất lâu những lần nó bị bất ngờ.
+
 ## Trạng thái nội dung
 
-| Track | Module có sẵn | Còn viết tiếp |
-| --- | --- | --- |
-| 1 · SQL Foundations | 10 + dự án | — |
-| 2 · Data Modeling | 5 + 4 capstone | 3 |
-| 3 · Engine Internals | 3 | 4 |
-| 4 · Transactions | 1 | 2 |
-| 5 · Performance | 1 | 4 |
-| 6 · Operations | 2 | 6 |
-| 7 · Application | 1 | 2 |
-| 8 · Specialized | 1 | 6 |
+| Track | Module có sẵn |
+| --- | --- |
+| 1 · SQL Foundations | 10 + dự án 50 truy vấn |
+| 2 · Data Modeling | 6 + 4 capstone |
+| 3 · Engine Internals | 4 |
+| 4 · Transactions | 2 |
+| 5 · Performance | 2 |
+| 6 · Operations | 4 |
+| 7 · Application | 2 |
+| 8 · Specialized | 2 |
 
-Từ **L0 đến L3** đã đủ module để đi liền mạch. Những module 📝 trong các cấp độ này là phần đào sâu, không chặn đường đi. Chỗ còn thiếu đáng kể nhất là **L4 · Backup và PITR**, vì đó là điều kiện lên cấp của L4.
-
-Module chưa viết được liệt kê kèm đặc tả trong [ROADMAP](./ROADMAP.md) và README của từng track.
+Mọi cấp độ L0→L5 đã có module để đi liền mạch. Một số module ở L2–L5 gộp nhiều chủ đề vào một bài dài (ví dụ Storage, B-tree, các họ index và WAL nằm chung một module) — mục lục ở đầu mỗi bài giúp bạn nhảy tới đúng phần.
 
 > **Lưu ý quan trọng:** phần thiết kế PostgreSQL trong bộ tài liệu này là **đề xuất để học**. Dự án hiện vẫn chạy MongoDB. Đừng đọc DDL ở đây như mô tả hệ thống đang chạy.

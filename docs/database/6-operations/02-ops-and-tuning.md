@@ -429,6 +429,8 @@ Hai cái bẫy đã kiểm chứng:
 
 ### Các chỉ số nên đưa vào dashboard
 
+Các ngưỡng dưới đây là **điểm xuất phát hợp lý** cho một hệ thống chưa có số đo. Khi đã có vài tuần dữ liệu, thay chúng bằng ngưỡng rút ra từ baseline và SLO của chính bạn — cách làm ở [Bốn bài trực ca](04-production-drills.md).
+
 | Chỉ số | Ngưỡng báo động |
 | --- | --- |
 | Số connection đang dùng / `max_connections` | > 80% |
@@ -468,7 +470,7 @@ Ba lợi ích:
 | Lợi ích | Chi tiết |
 | --- | --- |
 | **Partition pruning** | `WHERE created_at >= '2026-02-01'` chỉ quét partition tháng 2 |
-| **Xóa dữ liệu cũ tức thì** | `DROP TABLE orders_2023_01` — vài millisecond, thay vì `DELETE` hàng giờ + bloat |
+| **Xóa dữ liệu cũ tức thì** | `DROP TABLE orders_2023_01` — vài millisecond, thay vì `DELETE` hàng giờ + bloat (số đo thật trên lab ở [Chọn kiến trúc dữ liệu](../8-specialized/02-data-architecture.md)) |
 | **Bảo trì theo phần** | `VACUUM`/`REINDEX` từng partition, mỗi cái nhỏ và nhanh |
 
 Lợi ích thứ hai thường là lý do thật để partition. `DELETE FROM orders WHERE created_at < '2023-01-01'` trên 50 triệu hàng: hàng giờ, sinh dead tuple khổng lồ, cần vacuum lâu. `DROP TABLE` partition: tức thì, không dead tuple.
@@ -584,6 +586,8 @@ pg_restore -d ecommerce -j 4 backup.dump
 pg_dump --schema-only -f schema.sql ecommerce
 ```
 
+Lệnh `--schema-only` rất hữu dụng trong thực tế: chạy nó ở dev và production rồi `diff` — bạn sẽ tìm ra ngay những chỗ schema đã lệch (thường là do vi phạm quy tắc "đừng sửa migration đã chạy" ở module [DDL và migration](01-ddl-and-migrations.md)).
+
 Quên `--globals-only` là lỗi kinh điển: restore xong, mọi `GRANT ... TO app_user` báo `role "app_user" does not exist`, app không kết nối được.
 
 ### Ở production: đừng tự viết script backup
@@ -597,7 +601,7 @@ pg_basebackup -D incr1 --incremental=base/backup_manifest -c fast
 pg_combinebackup base incr1 -o full1      # full1 là một data directory khôi phục được
 ```
 
-Lệnh cuối rất hữu dụng trong thực tế: chạy nó ở dev và production rồi `diff` — bạn sẽ tìm ra ngay những chỗ schema đã lệch (thường là do vi phạm quy tắc "đừng sửa migration đã chạy" ở module [DDL và migration](01-ddl-and-migrations.md)).
+Diễn tập đầy đủ (full → incremental → ghép → kiểm → khởi động) ở [Backup, PITR và replication](03-recovery-and-replication.md).
 
 ### PITR — vì sao nó quan trọng
 
@@ -673,12 +677,14 @@ Biết RTO/RPO của mình bằng số là dấu hiệu bạn thật sự vận 
 Dùng `pgbench` hoặc script Node:
 
 ```bash
-docker compose exec postgres pgbench -i -s 50 ecommerce   # khởi tạo
-docker compose exec postgres pgbench -c 5   -T 30 ecommerce
-docker compose exec postgres pgbench -c 10  -T 30 ecommerce
-docker compose exec postgres pgbench -c 20  -T 30 ecommerce
-docker compose exec postgres pgbench -c 50  -T 30 ecommerce
-docker compose exec postgres pgbench -c 100 -T 30 ecommerce
+docker compose exec postgres createdb -U lab bench           # DB riêng, không làm bẩn DB lab
+docker compose exec postgres pgbench -U lab -i -s 50 bench    # khởi tạo (~750 MB)
+docker compose exec postgres pgbench -U lab -c 5   -T 30 bench
+docker compose exec postgres pgbench -U lab -c 10  -T 30 bench
+docker compose exec postgres pgbench -U lab -c 20  -T 30 bench
+docker compose exec postgres pgbench -U lab -c 50  -T 30 bench
+docker compose exec postgres pgbench -U lab -c 100 -T 30 bench
+# xong bài: docker compose exec postgres dropdb -U lab bench
 ```
 
 Vẽ đồ thị `concurrency` vs `TPS` (transaction/giây) và vs `latency`.
@@ -686,6 +692,12 @@ Vẽ đồ thị `concurrency` vs `TPS` (transaction/giây) và vs `latency`.
 **Tìm điểm mà TPS ngừng tăng.** Đó là pool size tối ưu — và nó thường nhỏ hơn nhiều so với bạn nghĩ. Rồi so với công thức `core × 2 + đĩa`. Khớp không?
 
 Sau đó xem `latency` ở `c=100`: nó tăng bao nhiêu lần so với `c=10` trong khi TPS gần như không đổi? Đây là dữ liệu để bạn phản biện khi ai đó đòi tăng pool size.
+
+<details><summary>Đáp án</summary>
+
+Chọn điểm nhỏ nhất gần vùng TPS đạt đỉnh mà p95 và lỗi vẫn nằm trong mục tiêu. Ví dụ nếu c=20 và c=50 có TPS gần nhau nhưng c=50 có p95 cao hơn, c=20 là lựa chọn mẫu. Đo nhiều lượt sau warm-up và so tăng latency bằng tỷ lệ `latency_c100 / latency_c10`. Tính cả số kết nối từ mọi replica của ứng dụng. Công thức theo số core cho điểm bắt đầu để đo.
+
+</details>
 
 ### Bài 2 — Tạo bloat rồi dọn
 
@@ -705,6 +717,12 @@ Trả lời:
 - Query nhanh lên sau bước nào?
 - Sau `VACUUM FULL`, kích thước giảm bao nhiêu?
 - Trong lúc `VACUUM FULL` chạy, mở session khác thử `SELECT` — chuyện gì xảy ra?
+
+<details><summary>Đáp án</summary>
+
+Sau VACUUM thường, khoảng trống bên trong bảng có thể được tái sử dụng. File thường giữ kích thước, trừ khi có vùng trống cắt được ở cuối. VACUUM FULL viết lại bảng, khóa Access Exclusive và làm SELECT phiên khác chờ. So `pg_relation_size`, `n_dead_tup` và cùng một SELECT trước/sau trên fixture. Nếu update một hàng nhiều lần cho kết quả nhỏ hơn dự kiến, xem HOT và page pruning. [Tài liệu PostgreSQL 18 về VACUUM](https://www.postgresql.org/docs/18/routine-vacuuming.html#VACUUM-FOR-SPACE-RECOVERY)
+
+</details>
 
 ### Bài 3 — Diễn tập sự cố transaction dài
 
@@ -731,6 +749,10 @@ VACUUM (VERBOSE) inventories;
 -- Xong lượt nào thì COMMIT ở session 1 rồi chạy VACUUM inventories; trước lượt sau
 ```
 
+Rồi dùng câu query ở mục 3 để **tìm ra** session 1 ở cả ba lượt. Sau đó bật `idle_in_transaction_session_timeout = '30s'` và làm lại lượt C — lần này chuyện gì xảy ra với session 1, và với VACUUM?
+
+<details><summary>Đáp án</summary>
+
 **Phải thấy** (DB thực hành, `inventories` 50.000 hàng):
 
 | Lượt | `backend_xid` / `backend_xmin` | Dòng `tuples:` của VACUUM |
@@ -741,7 +763,9 @@ VACUUM (VERBOSE) inventories;
 
 (Các số XID cụ thể khác nhau giữa các máy; điều cần thấy là cột nào có giá trị.) Lượt A là bất ngờ đáng nhớ: transaction "quên COMMIT" không phải lúc nào cũng chặn VACUUM — mục 3 giải thích vì sao.
 
-Rồi dùng câu query ở mục 3 để **tìm ra** session 1 ở cả ba lượt. Sau đó bật `idle_in_transaction_session_timeout = '30s'` và làm lại lượt C — lần này chuyện gì xảy ra với session 1, và với VACUUM?
+A không còn snapshot cấp câu lệnh trong lúc idle. B giữ snapshot của REPEATABLE READ qua các câu lệnh. C đã lấy XID nên có thể giữ mốc dọn dù không giữ snapshot cấp transaction. Với timeout 30 giây đặt cho phiên C, PostgreSQL kết thúc phiên idle và rollback transaction. Chạy VACUUM lại để dọn các phiên bản chết nếu không còn tác nhân khác giữ mốc.
+
+</details>
 
 ### Bài 4 — Cài `pg_stat_statements` và tìm top query
 
@@ -753,6 +777,12 @@ Trả lời:
 - Query có `mean_exec_time` cao nhất có nằm trong top 5 `total_exec_time` không?
 
 Bài này thường cho một bất ngờ, và bất ngờ đó là bài học.
+
+<details><summary>Đáp án</summary>
+
+Dùng cùng một cửa sổ tải để so `ORDER BY total_exec_time DESC` với `ORDER BY mean_exec_time DESC`. Một câu 2 ms chạy 100.000 lần tốn khoảng 200 giây cộng dồn, hơn câu 300 ms chạy 10 lần. Đọc `calls`, `rows` và lượng I/O trước khi chọn câu tối ưu. Tên query đứng đầu phụ thuộc workload của bạn.
+
+</details>
 
 ### Bài 5 — Partition bảng token
 
@@ -766,101 +796,167 @@ Partition `key_token_used_tokens` theo tháng:
 
 Con số so sánh ở hai bước cuối là lý do partition tồn tại.
 
+<details><summary>Đáp án</summary>
+
+Dùng bảng lab có khóa ghép với cột partition. Đặt cả hai cận tháng trong truy vấn để kiểm chứng chỉ một partition.
+
+```sql
+CREATE TABLE used_tokens_lab (
+    token_id bigint NOT NULL,
+    used_at timestamptz NOT NULL,
+    PRIMARY KEY (token_id, used_at)
+) PARTITION BY RANGE (used_at);
+
+CREATE TABLE used_tokens_2026_01 PARTITION OF used_tokens_lab
+FOR VALUES FROM ('2026-01-01 00:00+00') TO ('2026-02-01 00:00+00');
+CREATE TABLE used_tokens_2026_02 PARTITION OF used_tokens_lab
+FOR VALUES FROM ('2026-02-01 00:00+00') TO ('2026-03-01 00:00+00');
+CREATE TABLE used_tokens_2026_03 PARTITION OF used_tokens_lab
+FOR VALUES FROM ('2026-03-01 00:00+00') TO ('2026-04-01 00:00+00');
+
+EXPLAIN SELECT * FROM used_tokens_lab
+WHERE used_at >= '2026-02-01 00:00+00' AND used_at < '2026-03-01 00:00+00';
+```
+
+Nạp cùng số hàng theo tháng vào bảng lab và bản sao thường. DROP partition bỏ cả quan hệ, còn DELETE ghi theo hàng, để lại tuple cần dọn. So thời gian thao tác, khóa và kích thước sau dọn. Nếu hệ thống đòi token duy nhất toàn cục, PRIMARY KEY ghép ở ví dụ chỉ duy nhất theo cặp ID và thời điểm, nên cần cơ chế giữ tính duy nhất riêng.
+
+</details>
+
 ### Bài 6 — Diễn tập PITR (⭐ bài chốt của L4)
 
-Đây là bài tập **nên làm ít nhất một lần trong đời** — và là điều kiện "xong track" của L4. Làm trên một cluster **bỏ đi được**, tách khỏi DB thực hành: cần `initdb`, `pg_ctl`, `pg_basebackup`, `psql` cùng major version (PG18). Trong Docker, chạy cùng các lệnh này bên trong container `postgres:18` với user `postgres`.
+> **Tình huống.** 14:07 thứ Sáu, một đồng nghiệp chạy `UPDATE products SET price = 0;` — quên `WHERE`. Toàn bộ sàn bán hàng 0 đồng. Replica? Nó đã chép nguyên câu sai trong vòng một giây. Thứ duy nhất cứu bạn là **base backup + chuỗi WAL**: dựng lại database đúng như nó đã ở **14:06:59**.
+
+Đây là bài **nên làm ít nhất một lần trong đời** — và là điều kiện "xong track" của L4. Backup chưa từng được restore thử thì chỉ là một file có tên đẹp.
+
+Làm trên một cluster **bỏ đi được**, tách khỏi DB thực hành. Cách gọn nhất là một container dùng một lần (thoát ra là sạch):
+
+```bash
+docker run --rm -it --user postgres postgres:18 bash
+```
+
+Giữ **nguyên shell đó** từ bước 1 tới bước 6 — các bước dùng chung biến `$pitr_dir`. Gõ từng khối, đọc kết quả rồi mới sang khối sau.
 
 **Bước 1 — Cluster có WAL archive**
 
 ```bash
-export LAB=~/pitr-lab PGHOST=/tmp PGUSER=postgres
-mkdir -p $LAB/archive
-initdb -D $LAB/primary -U postgres --auth=trust
-cat >> $LAB/primary/postgresql.conf <<CONF
-port = 5433
-unix_socket_directories = '/tmp'
+pitr_dir="$(mktemp -d /tmp/pitr-lab.XXXXXX)"
+export PGHOST="$pitr_dir" PGUSER=postgres PGDATABASE=postgres
+mkdir "$pitr_dir/archive"
+initdb -D "$pitr_dir/primary" -U postgres --auth=trust
+cat >> "$pitr_dir/primary/postgresql.conf" <<CONF
+port = 55433
+listen_addresses = ''
+unix_socket_directories = '$pitr_dir'
 archive_mode = on
-archive_command = 'test ! -f $LAB/archive/%f && cp %p $LAB/archive/%f'
+archive_command = 'if test -f "$pitr_dir/archive/%f"; then cmp -s "%p" "$pitr_dir/archive/%f"; else cp "%p" "$pitr_dir/archive/%f.tmp" && mv "$pitr_dir/archive/%f.tmp" "$pitr_dir/archive/%f"; fi'
 archive_timeout = 60
-summarize_wal = on
 CONF
-pg_ctl -D $LAB/primary -l $LAB/primary.log start
-psql -p 5433 -c "SHOW archive_mode"          # Phải thấy: on
+pg_ctl -D "$pitr_dir/primary" -l "$pitr_dir/primary.log" -w start
+psql -X -p 55433 -c 'SHOW archive_mode;'
 ```
 
-`test ! -f ... &&` để không bao giờ ghi đè một file WAL đã archive. `archive_timeout = 60` ép đóng segment WAL ít nhất mỗi phút — nó chính là **RPO tối đa** của bạn khi DB ít ghi.
+→ **Phải thấy:** `on`. · **Ý nghĩa:** từ giờ mỗi file WAL 16MB đầy (hoặc bị ép đóng) sẽ được chép sang thư mục `archive`.
+
+`archive_command` trông dài nhưng chỉ làm ba việc mà một lệnh archive tử tế phải làm:
+
+1. **Không bao giờ ghi đè** một file WAL đã archive. File đã có và giống hệt → báo thành công (`cmp -s`); khác nội dung → báo lỗi để bạn biết có chuyện lạ.
+2. **Chép ra tên tạm rồi mới đổi tên** (`.tmp` → tên thật). Máy sập giữa chừng thì archive chỉ có một file `.tmp` dở dang, không bao giờ có một file WAL "trông như thật" nhưng bị cắt cụt.
+3. **Trả mã lỗi khác 0 khi thất bại.** PostgreSQL sẽ giữ WAL lại và thử lại, không xóa thứ chưa được lưu.
+
+`archive_timeout = 60` ép đóng segment WAL ít nhất mỗi phút khi có ghi — để lúc DB ít việc, một segment không nằm chờ hàng giờ mà chưa được archive. Ở production, archive phải nằm **ngoài máy** (S3, máy khác); thư mục local ở đây chỉ để học. [Continuous archiving](https://www.postgresql.org/docs/18/continuous-archiving.html)
 
 **Bước 2 — Dữ liệu và base backup**
 
 ```bash
-psql -p 5433 -c "CREATE TABLE products (id int PRIMARY KEY, name text, price numeric(12,2))"
-psql -p 5433 -c "INSERT INTO products SELECT g, 'SP ' || g, 100000 + g FROM generate_series(1, 1000) g"
-pg_basebackup -p 5433 -D $LAB/base -Fp -Xstream -c fast
+psql -X -p 55433 \
+  -c 'CREATE TABLE products (id int PRIMARY KEY, price numeric(12,2));' \
+  -c 'INSERT INTO products SELECT g, 100000 + g FROM generate_series(1, 1000) g;'
+pg_basebackup -p 55433 -D "$pitr_dir/base" -Fp -X stream -c fast
 ```
+
+Base backup là **ảnh chụp** cả cluster lúc này: 1.000 sản phẩm.
 
 **Bước 3 — Thêm dữ liệu SAU backup, ghi lại thời điểm**
 
 ```bash
-psql -p 5433 -c "INSERT INTO products SELECT g, 'SP ' || g, 100000 + g FROM generate_series(1001, 1500) g"
-psql -p 5433 -Atc "SELECT now()" > $LAB/T_before.txt
-cat $LAB/T_before.txt
+psql -X -p 55433 -c 'INSERT INTO products SELECT g, 100000 + g FROM generate_series(1001, 1500) g;'
+psql -XAt -p 55433 -c 'SELECT clock_timestamp();' > "$pitr_dir/target"
+cat "$pitr_dir/target"
 ```
 
-500 hàng này **không** có trong base backup — chúng chỉ sống trong WAL. Khôi phục mà thấy chúng là bằng chứng WAL được replay.
+500 hàng này **không** có trong base backup — chúng chỉ sống trong WAL. Lát nữa khôi phục mà thấy chúng là bằng chứng WAL đã được replay. File `target` là "14:06:59" của bạn: mốc **sau** khi 500 hàng đã commit, **trước** sự cố.
 
 **Bước 4 — Gây sự cố**
 
 ```bash
-psql -p 5433 -c "UPDATE products SET price = 0"      # thiếu WHERE
-psql -p 5433 -c "SELECT pg_switch_wal()"              # đóng segment hiện tại để nó được archive
+psql -X -p 55433 -c 'UPDATE products SET price = 0;'      # thiếu WHERE
+wrong_segment="$(psql -XAt -p 55433 -c 'SELECT pg_walfile_name(pg_current_wal_insert_lsn());')"
+psql -X -p 55433 -c 'SELECT pg_switch_wal();'             # đóng segment để nó được archive
+sleep 3; ls "$pitr_dir/archive" | grep "$wrong_segment"
 ```
 
-Đừng bỏ `pg_switch_wal()`: thiếu nó, WAL chứa sự cố chưa nằm trong archive, recovery không tìm được điểm dừng và báo `FATAL: recovery ended before configured recovery target was reached` (đã thử). Ở production, `archive_timeout` làm việc này cho bạn — sau tối đa 60 giây.
+→ **Phải thấy:** `ls` in ra đúng tên segment chứa câu `UPDATE` sai. Chưa thấy thì chờ thêm vài giây rồi chạy lại dòng cuối. · **Ý nghĩa:** recovery phải **đọc tới** commit của câu sai mới biết "dừng ngay trước nó". Segment đó chưa vào archive thì recovery không tìm được điểm dừng và báo `FATAL: recovery ended before configured recovery target was reached`. Đó là lý do có `pg_switch_wal()`; ở production, `archive_timeout` làm việc này cho bạn.
 
 **Bước 5 — Khôi phục vào thư mục MỚI, về thời điểm trước sự cố** (bấm giờ từ đây)
 
 ```bash
-cp -a $LAB/base $LAB/restore
-cat >> $LAB/restore/postgresql.conf <<CONF
-port = 5434
+restore_started="$SECONDS"
+cp -a "$pitr_dir/base" "$pitr_dir/restore"
+cat >> "$pitr_dir/restore/postgresql.conf" <<CONF
+port = 55434
 archive_mode = off
-restore_command = 'cp $LAB/archive/%f %p'
-recovery_target_time = '$(cat $LAB/T_before.txt)'
+restore_command = 'cp "$pitr_dir/archive/%f" "%p"'
+recovery_target_time = '$(cat "$pitr_dir/target")'
 recovery_target_action = 'promote'
 CONF
-touch $LAB/restore/recovery.signal
-pg_ctl -D $LAB/restore -l $LAB/restore.log start
+touch "$pitr_dir/restore/recovery.signal"
+pg_ctl -D "$pitr_dir/restore" -l "$pitr_dir/restore.log" -w start
 ```
 
-Không bao giờ khôi phục **đè** lên thư mục primary — nếu khôi phục sai, bạn mất luôn đường lùi. `archive_mode = off` để cluster khôi phục không ghi lẫn WAL của nó vào archive của primary.
+Hai quy tắc vàng nằm trong khối này:
+
+- **Không bao giờ khôi phục đè lên thư mục primary.** Khôi phục sai mốc thì bạn còn nguyên bản gốc để thử lại; đè lên thì mất luôn đường lùi.
+- **`archive_mode = off` ở bản khôi phục**, để nó không ghi lẫn WAL của mình vào archive của primary.
+
+`recovery.signal` là tấm biển "tôi đang khôi phục": khởi động lên, PostgreSQL không chạy như bình thường mà lấy WAL từ archive (`restore_command`), replay tới `recovery_target_time`, rồi `promote` thành DB đọc ghi bình thường.
 
 **Bước 6 — Xác nhận, và đo**
 
 ```bash
-psql -p 5434 -Atc "SELECT pg_is_in_recovery()"   # chờ tới khi ra f (đã promote) — có thể mất vài giây
-psql -p 5434 -c "SELECT count(*), sum(price) FROM products"
-grep -E "starting point-in-time|recovery stopping|archive recovery complete" $LAB/restore.log
+sleep 2; psql -XAt -p 55434 -c 'SELECT pg_is_in_recovery();'   # chạy lại tới khi ra f
+psql -X -p 55434 -c 'SELECT count(*), sum(price), count(*) FILTER (WHERE price = 0) AS bi_ve_0 FROM products;'
+echo "RTO đo được: $((SECONDS - restore_started)) giây"
+grep -E 'starting point-in-time|recovery stopping|archive recovery complete' "$pitr_dir/restore.log"
 ```
+
+Rồi trả lời bằng số:
+
+- **RTO:** từ bước 5 tới khi `SELECT` ở bước 6 trả kết quả mất bao lâu? (Trên máy thử với vài MB dữ liệu: vài giây. Với 100GB, phần lớn thời gian là chép base backup và replay WAL — hãy ước lượng cho dự án của bạn.)
+- **RPO:** nếu sự cố là **mất cả máy** chứ không phải câu `UPDATE` sai, bạn mất tối đa bao nhiêu dữ liệu? Gợi ý: phần WAL chưa kịp ra archive ngoài máy — tức khoảng `archive_timeout` cộng thời gian chép, *nếu* archiver không bị kẹt. Bạn sẽ theo dõi điều gì để biết nó không kẹt? (`pg_stat_archiver`: `last_failed_time`, `failed_count`.)
+
+Dọn dẹp: `exit` khỏi container — `--rm` xóa sạch mọi thứ.
+
+Con số RTO là thứ bạn ghi vào runbook. Nếu bạn chưa biết nó, bạn chưa biết mình chịu được sự cố tới mức nào.
+
+<details><summary>Đáp án</summary>
 
 **Phải thấy:**
 
 ```
- count |     sum
--------+--------------
-  1500 | 151125750.00          ← đủ 1.500 hàng (gồm 500 hàng chỉ có trong WAL), không hàng nào giá 0
+ count |     sum      | bi_ve_0
+-------+--------------+---------
+  1500 | 151125750.00 |       0        ← đủ 1.500 hàng (gồm 500 hàng chỉ có trong WAL), không hàng nào giá 0
 
-LOG:  starting point-in-time recovery to <thời điểm trong T_before.txt>
-LOG:  recovery stopping before commit of transaction ..., time <thời điểm UPDATE>
+LOG:  starting point-in-time recovery to <thời điểm trong file target>
+LOG:  recovery stopping before commit of transaction ..., time <thời điểm câu UPDATE>
 LOG:  archive recovery complete
 ```
 
-Rồi trả lời bằng số:
-- **RTO:** từ bước 5 tới khi `SELECT` ở bước 6 trả kết quả mất bao lâu? (Trên máy thử với vài MB dữ liệu: ~1 giây. Với 100GB, phần lớn thời gian là chép base backup — hãy ước lượng)
-- **RPO:** nếu sự cố là **mất máy** chứ không phải câu `UPDATE` sai, bạn mất tối đa bao nhiêu dữ liệu? (gợi ý: `archive_timeout`)
+Dòng `recovery stopping before commit` là khoảnh khắc đáng đóng khung: PostgreSQL đọc tới câu `UPDATE` sai, thấy nó commit **sau** mốc bạn chọn, và dừng ngay trước nó.
 
-Dọn dẹp: `pg_ctl -D $LAB/restore stop; pg_ctl -D $LAB/primary stop; rm -rf $LAB`.
+Bản phục hồi đúng phải có 1.500 hàng, tổng tiền **151.125.750,00** và không có giá bằng 0. Hàng 1.001–1.500 chứng minh WAL sau backup đã replay. Dòng log dừng trước commit của câu UPDATE chứng minh đúng mốc. RTO là thời gian thực đo từ lúc bắt đầu phục hồi tới khi kiểm tra truy vấn thành công. RPO cho mất máy phụ thuộc WAL đã chuyển ra nơi lưu bền vững. Theo dõi WAL chờ archive, độ trễ lần thành công gần nhất và lỗi từ `pg_stat_archiver`.
 
-Con số RTO là thứ bạn ghi vào runbook. Nếu bạn chưa biết nó, bạn chưa biết mình chịu được sự cố tới mức nào.
+</details>
 
 ### Tiêu chí tự đánh giá
 

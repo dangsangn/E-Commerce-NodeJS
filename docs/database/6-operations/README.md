@@ -8,12 +8,8 @@
 | --- | --- | --- | :---: |
 | 01 | [**DDL và Migration**](./01-ddl-and-migrations.md) ⭐ | Lock · 7 công thức an toàn · expand–contract · migrate từ Mongo | ✅ |
 | 02 | [Vận hành và tuning](./02-ops-and-tuning.md) | Connection pool · VACUUM/bloat · cấu hình · `pg_stat_statements` | ✅ |
-| 03 | Backup và PITR | Diễn tập khôi phục thật · đo RTO/RPO | 📝 |
-| 04 | Replication | Streaming · logical · failover · split-brain | 📝 |
-| 05 | Monitoring | Chỉ số nào quan trọng · ngưỡng cảnh báo · dashboard | 📝 |
-| 06 | Nâng cấp không downtime | Minor/major version · logical replication · pg_upgrade | 📝 |
-| 07 | Bảo mật | RLS · mã hóa · audit · quyền tối thiểu | 📝 |
-| 08 | Điều tra sự cố | Quy trình · công cụ · viết postmortem | 📝 |
+| 03 | [Backup, PITR và replication](./03-recovery-and-replication.md) | Dump/restore · RTO/RPO · streaming · failover · logical replication | ✅ |
+| 04 | [Bốn bài trực ca](./04-production-drills.md) | Monitoring theo baseline/SLO · `pg_upgrade` và logical cutover · quyền tối thiểu, `pg_hba`/SCRAM/TLS, audit · tái hiện sự cố lock · postmortem không đổ lỗi | ✅ |
 
 ## Bài tập đáng làm nhất
 
@@ -29,4 +25,4 @@ Tự khôi phục được database về **một thời điểm cụ thể trong
 
 > Một backup chưa từng được thử khôi phục thì không phải backup — nó là một file bạn **hy vọng** dùng được.
 
-**Tiếp theo:** [Track 8 · Specialized](../8-specialized/) và [Track 7](../7-application/) module 02–03 — cấp L5, chọn theo nhu cầu
+**Tiếp theo:** [Track 8 · Specialized](../8-specialized/) và [Track 7](../7-application/) module 02 — cấp L5, chọn theo nhu cầu

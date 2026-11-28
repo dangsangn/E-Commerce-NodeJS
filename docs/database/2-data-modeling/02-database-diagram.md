@@ -1197,12 +1197,12 @@ erDiagram
         timestamptz published_at "NULL = chưa publish"
     }
     idempotency_keys {
+        uuid user_id PK, FK "PK ghép (user_id, key)"
         text key PK
-        uuid user_id FK
-        text request_hash
+        text request_hash "chống dùng lại key cho request khác"
+        int response_code "NULL khi đang xử lý"
         jsonb response
-        text status
-        timestamptz expires_at
+        timestamptz created_at "dọn theo chính sách lưu"
     }
 ```
 
@@ -1608,6 +1608,12 @@ Sau đó so với sơ đồ của tôi và **tìm chỗ khác nhau**. Với mỗ
 
 Chỗ khác biệt là chỗ học được nhiều nhất — nó buộc bạn phải **bảo vệ lựa chọn của mình**.
 
+<details><summary>Đáp án</summary>
+
+Đối chiếu ERD as-is và ERD quan hệ ở [mục 6 và 8](#6-hiện-trạng--sơ-đồ-mongodb-as-is). Một khác biệt có lý là vẽ `cart_products` lồng trong document ở sơ đồ hiện trạng, rồi vẽ `cart_items` thành bảng con ở sơ đồ đích. Thiếu đầu nối từ dòng giỏ đến SKU là thiếu quan hệ có thật. Thêm FK và đánh dấu là FK đang được MongoDB thực thi là thể hiện quá mức bảo đảm của hiện trạng.
+
+</details>
+
 ### Bài 2 — Tự khám bệnh trước khi đọc mục 7
 
 Che mục 7. Mở 13 file model và tự tìm vấn đề. Mục tiêu tối thiểu: **5/9 phát hiện**.
@@ -1617,6 +1623,12 @@ Gợi ý hướng tìm, không cho đáp án:
 - Tìm mọi field kiểu `Array` hoặc `Mixed`. Cái nào có trần trên?
 - Tìm mọi comment mô tả một luật. Luật nào được thực thi, luật nào không?
 - Tìm mọi field liên quan tới tiền. Chúng cùng kiểu không?
+
+<details><summary>Đáp án</summary>
+
+Năm phát hiện mẫu từ model: giỏ trỏ sai loại chủ thể, tồn kho có thể còn tham chiếu SKU đã xóa, cờ SKU mặc định thiếu ràng buộc duy nhất theo sản phẩm, lượt dùng mã trong mảng có thể tăng không giới hạn, và ngày hết hạn mã không được đối chiếu với ngày bắt đầu. Với mỗi phát hiện, nêu nơi khai báo field, tình huống tạo dữ liệu sai và ràng buộc mục tiêu, chẳng hạn FK cho tham chiếu hay `CHECK (ends_at > starts_at)` cho thời hạn.
+
+</details>
 
 ### Bài 3 — Ba tầng cho một feature mới
 
@@ -1633,6 +1645,21 @@ Bốn câu hỏi thiết kế phải trả lời trong bài nộp:
 3. "Shop trả lời **một lần**" — diễn đạt bằng ràng buộc nào?
 4. `rating_average` trên `products` cập nhật thế nào? (Gợi ý: áp mẫu ở mục 9.4)
 
+<details><summary>Đáp án</summary>
+
+```mermaid
+erDiagram
+    ORDER_ITEM ||--o| REVIEW : allows
+    REVIEW ||--o{ REVIEW_PHOTO : contains
+    REVIEW ||--o| SHOP_REPLY : receives
+```
+
+Chọn một review mỗi dòng mua bằng `reviews.order_item_id bigint NOT NULL UNIQUE REFERENCES order_items(id)`. Lưu `rating smallint NOT NULL CHECK (rating BETWEEN 1 AND 5)`. `review_photos` có FK theo `review_id` và khóa duy nhất `(review_id, position)`. `shop_replies.review_id` vừa là PK vừa là FK, nên mỗi review có tối đa một phản hồi. Một review cho mỗi sản phẩm mỗi khách là chính sách khác, cần UNIQUE trên cặp khách–sản phẩm.
+
+FK xác nhận dòng đơn tồn tại. Trước khi ghi, xác nhận người gọi sở hữu đơn và đơn đã giao, trong cùng transaction với điều kiện nhất quán cho trạng thái. Nếu nhiều writer có thể bỏ qua lớp ứng dụng, dùng routine được cấp quyền ghi hoặc trigger kiểm tra. Tính điểm trung bình từ review, hoặc duy trì tổng sao và số review như dữ liệu dẫn xuất có đối soát.
+
+</details>
+
 ### Bài 4 — Sơ đồ hứa gì, DB giữ được gì?
 
 (Áp khung 5 câu hỏi lên `Discounts` là bài 1 của module [Từ document sang quan hệ](01-mongo-to-relational.md#9-bài-tập) — nếu chưa làm, làm ở đó.)
@@ -1646,6 +1673,17 @@ Mục 3 đã chỉ ra một chỗ sơ đồ dễ "nói quá": `||--||` giữa `u
 
 Gợi ý: `NOT NULL`, `UNIQUE`, FK xử lý được đầu **"tối đa một"** và **"bắt buộc có cha"**. Đầu **"ít nhất một con"** thì khác hẳn — thử nghĩ xem vì sao, và `DEFERRABLE` (module [Khóa và ràng buộc](04-constraints-and-keys.md) mục 6) giúp được tới đâu.
 
+<details><summary>Đáp án</summary>
+
+| Quan hệ | Bảo đảm của SQL |
+| --- | --- |
+| Product → SKU | `skus.product_id NOT NULL` và FK bảo đảm mỗi SKU thuộc đúng một product. Điều kiện mỗi product đã xuất bản có ít nhất một SKU cần luồng xuất bản hoặc trigger ràng buộc hoãn kiểm tra. |
+| Checkout → Order | FK bắt buộc bảo đảm đơn có checkout. Tạo mọi đơn của checkout trong một transaction bảo đảm luồng tạo, và quy định rõ có được xóa đơn cuối hay không. |
+| SKU → Order item | FK nullable cho phép dòng đơn giữ snapshot khi SKU bị xóa, với `ON DELETE SET NULL`. Giữ `NOT NULL` và RESTRICT nếu chọn chính sách cấm xóa cứng. |
+| Cart → Cart item, User → Cart | FK bắt buộc ở con bảo đảm có cha. Cha có thể không có con. Partial unique index theo `user_id WHERE state = 'active'` giới hạn tối đa một giỏ active. |
+
+</details>
+
 ### Bài 5 — Sinh sơ đồ tự động
 
 Sau khi có schema PostgreSQL chạy được ([Workshop thiết kế schema](05-schema-design-workshop.md) bài 2):
@@ -1657,6 +1695,23 @@ Sau khi có schema PostgreSQL chạy được ([Workshop thiết kế schema](05
 
 Bài này biến sơ đồ từ **tài liệu phải nhớ cập nhật** thành **sản phẩm sinh ra từ sự thật**. Đó là cách duy nhất nó không bao giờ lỗi thời.
 
+<details><summary>Đáp án</summary>
+
+Một kết quả sinh tự động cần giữ tên schema, thứ tự cột của FK ghép, NULL/NOT NULL và tính duy nhất ở phía con. Thử catalog PostgreSQL bằng câu sau, rồi chuyển từng cạnh sang Mermaid:
+
+```sql
+SELECT conrelid::regclass AS child_table,
+       confrelid::regclass AS parent_table,
+       conname, pg_get_constraintdef(oid) AS definition
+FROM pg_constraint
+WHERE contype = 'f'
+ORDER BY child_table, conname;
+```
+
+Lấy cột con từ `conkey` và cột cha từ `confkey` cùng thứ tự nếu sinh bằng script. So ERD sinh tự động với sơ đồ tay. Ràng buộc như mỗi cha phải có ít nhất một con thường cần chú thích riêng. Cho lệnh npm chạy script trên schema đã migrate và ghi Mermaid ra stdout.
+
+</details>
+
 ### Bài 6 — Review schema của người khác
 
 Tìm một schema mã nguồn mở (Medusa, Saleor, Spree, Magento...). Dùng checklist mục 14 để review.
@@ -1664,6 +1719,12 @@ Tìm một schema mã nguồn mở (Medusa, Saleor, Spree, Magento...). Dùng ch
 Nộp: 5 điều họ làm **tốt hơn** thiết kế của bạn, và 3 điều bạn **không đồng ý** kèm lý do.
 
 Bài này rèn thứ khó dạy nhất: **đọc thiết kế của người khác và hiểu vì sao họ chọn như vậy** — kể cả khi bạn không đồng ý.
+
+<details><summary>Đáp án</summary>
+
+Một bài review đạt yêu cầu trích nguồn đúng phiên bản, ghi tên bảng, cột hoặc constraint và tác động tới luồng nghiệp vụ. Năm điểm có thể so gồm snapshot đơn, tiền tệ, lưu lịch sử trạng thái, FK/unique của quan hệ và truy cập dữ liệu xuyên tenant. Ba bất đồng nên mỗi mục nêu truy vấn hoặc bất biến bị ảnh hưởng, thiết kế đề xuất và chi phí đổi. Chẳng hạn, lưu snapshot giá ở dòng đơn đáng chấp nhận trùng lặp nếu hóa đơn phải tái lập sau khi giá SKU đổi.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

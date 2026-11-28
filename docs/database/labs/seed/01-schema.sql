@@ -67,6 +67,7 @@ CREATE TABLE inventories (
   sku_id         bigint  PRIMARY KEY REFERENCES skus(id) ON DELETE CASCADE,
   stock_on_hand  integer NOT NULL CHECK (stock_on_hand >= 0),
   stock_reserved integer NOT NULL DEFAULT 0 CHECK (stock_reserved >= 0),
+  updated_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT inventories_reserved_le_on_hand
     CHECK (stock_reserved <= stock_on_hand)
 );

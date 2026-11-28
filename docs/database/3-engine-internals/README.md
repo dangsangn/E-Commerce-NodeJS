@@ -13,10 +13,7 @@
 | 01 | [**MVCC**](./01-mvcc.md) ⭐ | Mỗi `UPDATE` là một hàng mới · `xmin/xmax/ctid` · snapshot · hàng chết · `VACUUM` · HOT · wraparound | ✅ |
 | 02 | [**Planner và statistics**](./02-planner-and-statistics.md) ⭐ | Đọc `EXPLAIN` · cost model · selectivity · MCV/histogram · vì sao ước lượng sai và cách sửa | ✅ |
 | 03 | [**Thuật toán JOIN**](./03-join-algorithms.md) ⭐ | Nested loop / hash / merge · điều kiện chọn từng cái · `work_mem` · ép planner để thí nghiệm | ✅ |
-| 04 | Storage layout | Page 8KB · tuple header · TOAST · fillfactor | 📝 |
-| 05 | B-tree internals | Cấu trúc · page split · deduplication · vì sao `O(log n)` | 📝 |
-| 06 | GIN / GiST / BRIN / Hash | Cơ chế bên trong · khi nào loại nào thắng | 📝 |
-| 07 | WAL | Cơ chế ghi · checkpoint · full page write · vì sao nó cho durability | 📝 |
+| 04 | [Storage, index và WAL](./04-storage-index-wal.md) | Page · tuple header · TOAST · B-tree (split, dedup) · GIN/GiST/BRIN/Hash · WAL · checkpoint · `synchronous_commit` | ✅ |
 
 ## Học theo thứ tự nào
 
@@ -25,9 +22,9 @@
 - hiểu vì sao Track 4 (transaction) hoạt động như nó hoạt động → cần **01**
 - đọc và giải thích mọi node trong `EXPLAIN` ở Track 5 (performance) → cần **02, 03**
 
-Các module 04–07 là phần **đào sâu**. Chúng làm mô hình tư duy của bạn chính xác hơn, nhưng không chặn đường sang L3.
+Module 04 là phần **đào sâu**: nó làm mô hình tư duy của bạn chính xác hơn, nhưng không chặn đường sang L3. Hãy quay lại nó trước L4 — phần WAL trong đó là nền của backup và replication.
 
-Mọi module trong track này dùng [DB thực hành](../labs/) và **không cần extension**. Bạn quan sát engine bằng chính những thứ PostgreSQL có sẵn: cột hệ thống (`xmin`, `ctid`), `EXPLAIN`, và các view `pg_stats`, `pg_stat_user_tables`.
+Các bài chính dùng [DB thực hành](../labs/) với PostgreSQL chuẩn. Module 04 mổ page thật bằng hai extension đi kèm PostgreSQL là `pageinspect` và `pgstattuple` (cần quyền superuser — user `lab` có sẵn). Bạn quan sát engine bằng chính những thứ PostgreSQL có sẵn: cột hệ thống (`xmin`, `ctid`), `EXPLAIN`, và các view `pg_stats`, `pg_stat_user_tables`.
 
 ## Vì sao track này quan trọng đến vậy
 

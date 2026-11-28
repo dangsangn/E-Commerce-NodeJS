@@ -520,7 +520,13 @@ SELECT * FROM ord_lab WHERE id > 290000;
 SELECT * FROM ord_lab WHERE total_amount > 30000000;
 ```
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** số thực tế là **26.182 · 38.182 · 1.500 · 28.500 · 10.000 · 4.046**. Phần ước tính: lệch dưới 10% so với con số của `EXPLAIN` trên **máy bạn** là đạt. Ghi lại **tỷ lệ đoán đúng loại node**. Đây là điểm đầu tiên trên thước đo năng lực "dự đoán" ở [ROADMAP](../ROADMAP.md#1-expert-nghĩa-là-gì--định-nghĩa-thành-thật).
+
+Với phép bằng, lấy tần suất của giá trị nếu có trong MCV. Nếu không, chia xác suất còn lại sau NULL và MCV cho số giá trị phân biệt còn lại. Với `IN` trên các giá trị khác nhau, cộng tần suất. Với điều kiện phạm vi, tìm bucket trong histogram rồi nội suy và cộng phần MCV phù hợp. Nhân selectivity với số hàng ước lượng của bảng. Lọc PK gần cuối thường có lợi cho index. Với các cột khác, kiểm tra index hiện có, số heap page dự kiến phải đọc và correlation trước khi dự đoán Seq, Bitmap hay Index Scan.
+
+</details>
 
 ### Bài 2 — Tìm ngưỡng chuyển ⭐⭐
 
@@ -530,7 +536,13 @@ Với `WHERE total_amount < X` trên `ord_lab`, tìm giá trị X mà tại đó
 2. Đặt `SET random_page_cost = 1.1;` rồi tìm lại. Ngưỡng dịch về phía nào? Vì sao?
 3. Ở ngay hai bên ngưỡng (với `random_page_cost` mặc định), dùng `enable_*` để ép cả hai loại quét và **đo thời gian thật**. Planner có chọn đúng không?
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** ở ② ngưỡng phải dịch về phía **nhiều hàng hơn** (index được ưa hơn). Ở ③ không có đáp số cố định; điều cần viết ra là **chênh lệch thời gian gần ngưỡng nhỏ hay lớn**, và điều đó nói gì về rủi ro khi planner đoán lệch một chút.
+
+Với mỗi ngưỡng X đo `100.0 * count(*) FILTER (WHERE total_amount < X) / count(*)`. Chi phí truy cập page ngẫu nhiên thấp hơn làm index có lợi ở vùng chọn lọc rộng hơn. Khi ép một cách quét để đối chứng, giữ cùng X và lặp các lần đo ở điều kiện cache tương đương. So chênh thời gian ở cả hai phía, rồi reset các thiết lập đã đổi.
+
+</details>
 
 ### Bài 3 — Tự tạo ước lượng sai rồi tự sửa, đủ bốn loại ⭐⭐
 
@@ -540,7 +552,20 @@ Gợi ý chỗ tìm: `skus` và `products` có tương quan (`variant_label` ph�
 
 Nộp: bảng 4 dòng gồm query, `rows` ước tính trước/sau khi sửa, `rows` thực tế, công cụ đã dùng.
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** mỗi dòng phải có tỷ lệ lệch **sau khi sửa** nhỏ hơn 2 lần. Với loại ④ (tham số), nếu không tái hiện được bằng `PREPARE`, hãy giải thích bằng lời vì sao dữ liệu của `ord_lab` khó tạo ra ca này (gợi ý: generic plan chỉ thắng custom plan khi nào?).
+
+| Hiện tượng | Ví dụ thí nghiệm và hướng sửa |
+| --- | --- |
+| Thống kê cũ | Nạp thêm nhiều hàng một trạng thái vào bảng lab, đo trước/sau `ANALYZE`. |
+| Hai cột phụ thuộc | Chọn cặp `product_id` và `rating` khớp trong `reviews`. So ước lượng tích hai tỷ lệ độc lập với thống kê `dependencies` sau `ANALYZE`. |
+| Biểu thức chưa có thống kê | Lọc `lower(email)` trên bản sao `customers`. Tạo thống kê biểu thức hoặc index biểu thức, rồi `ANALYZE` và đo lại. |
+| Tham số | Dựng bản lab lệch mạnh theo shop. So `EXPLAIN EXECUTE` cho shop hiếm và shop phổ biến dưới custom và generic plan. |
+
+Một câu lọc ra 0 hàng cần báo sai lệch bằng số hàng tuyệt đối. Với số khác 0, bảng kết quả ghi `max(estimated, actual) / min(estimated, actual)`. Từng mức lệch phụ thuộc fixture và mẫu thống kê.
+
+</details>
 
 ### Bài 4 — Điều tra một plan chậm lạ ⭐⭐⭐
 
@@ -550,7 +575,13 @@ Tạo lại tình huống ở [thực hành 8.1](#8-hiệu-ứng-domino--một-c
 2. Viết 3 câu giải thích vì sao các node phía trên bị ảnh hưởng.
 3. Đề xuất cách sửa **ngay lập tức** và cách **phòng ngừa lâu dài** (ở tầng quy trình, không chỉ ở tầng SQL).
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** node gốc phải là node **quét** `ord_lab` (không phải `Nested Loop`, không phải `Sort`). Cách phòng ngừa lâu dài phải nhắc tới việc `ANALYZE` trong script import/migration.
+
+Bắt đầu từ lá quét bảng và tìm nơi ước lượng lệch đầu tiên. Nếu planner đánh giá thấp mạnh số hàng `ord_lab`, nó đánh giá thấp số lần chạy nhánh trong của Nested Loop. Lỗi đó làm sai cả chi phí JOIN và lượng dữ liệu đưa lên Sort. Khắc phục ngay bằng `ANALYZE ord_lab` trên bản lab và đo lại. Đưa bước cập nhật thống kê và kiểm chứng plan vào checklist sau bulk load hoặc migration.
+
+</details>
 
 ### Bài 5 — Viết lại "luật" thành "lý do"
 
@@ -563,6 +594,16 @@ Dưới đây là năm "mẹo" hay được truyền tai. Với mỗi mẹo, dù
 5. "Query chậm thì thêm index là xong."
 
 Không có đáp số cố định. Tiêu chí: mỗi đoạn phải dẫn ra ít nhất một con số hoặc một cơ chế cụ thể từ module này (selectivity, correlation, `rows` ước tính, HOT...), không chỉ "tùy trường hợp".
+
+<details><summary>Đáp án</summary>
+
+1. Index có lợi khi truy vấn lấy phần nhỏ số hàng hoặc tận dụng thứ tự index. Truy vấn phải đọc gần hết bảng có thể rẻ hơn với Seq Scan.
+2. Boolean lệch mạnh, ví dụ chỉ 0,1% hàng lỗi, có thể hưởng lợi từ partial index trên phần hiếm.
+3. `SELECT *` có thể cản Index Only Scan, tăng byte truyền và width khi sort. Nếu cần đúng mọi cột, so chi phí cho cùng kết quả.
+4. Import thuần thêm hàng cần thống kê mới để planner ước lượng. Chạy `ANALYZE`. VACUUM còn phục vụ dọn phiên bản cũ và visibility map tùy workload.
+5. Nếu nguyên nhân gốc là thống kê cũ, tương quan giữa cột hoặc fan-out ngoài ý muốn, sửa nguyên nhân trước. So `rows` dự đoán và thực tế ở node lệch đầu tiên.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

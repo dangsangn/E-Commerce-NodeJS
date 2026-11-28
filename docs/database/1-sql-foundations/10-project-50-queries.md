@@ -52,7 +52,7 @@ Nhận ra hình dạng nhanh là điều phân biệt người viết SQL thạo
 2. **Viết trước, kiểm sau.** Viết xong **cả nhóm** rồi mới mở đáp số của nhóm đó. Mở đáp số sau từng câu sẽ biến dự án thành trò dò đáp án.
 3. **Sai thì tìm nguyên nhân, đừng chỉnh cho khớp.** Nếu câu của bạn ra số khác, đừng sửa lung tung đến khi khớp. Hãy tìm xem **bạn đã hiểu câu hỏi khác đi ở chỗ nào**. Ghi nguyên nhân lại; đó là phần giá trị nhất của dự án.
 4. **Câu hỏi có từ "xếp hạng", "top", "cao nhất"** luôn ghi rõ luật hòa. Tuân theo đúng luật đó, nếu không đáp số sẽ khác.
-5. **Không có ngày tháng tuyệt đối.** `placed_at` phụ thuộc lúc bạn chạy seed ([lý do](./00-sql-basics.md#9-hàm-chuỗi-và-hàm-thời-gian)). Mọi câu về thời gian đều tính **tương đối so với đơn mới nhất**. Quy ước dùng chung:
+5. **Dùng cùng mốc báo cáo.** Seed neo thời gian ở 01/07/2025 UTC. Mọi câu về thời gian trong dự án tính **tương đối so với đơn mới nhất**. Quy ước dùng chung:
 
    ```sql
    -- Trích đoạn: đặt vào danh sách SELECT của một câu FROM orders.
@@ -118,7 +118,7 @@ Với `explain.md`, bạn **chưa** cần hiểu hết mọi node. Mục tiêu l
 
 **Q11.** Những dòng đơn hàng mà SKU đã bị xóa khỏi hệ thống: có bao nhiêu dòng, và tổng thành tiền của chúng là bao nhiêu?
 
-**Q12.** ⭐ Có bao nhiêu SKU **chưa từng được bán**? Yêu cầu: **viết bằng `NOT IN`**, và phải ra đúng.
+**Q12.** ⭐ Có bao nhiêu SKU **chưa từng xuất hiện trong dòng đơn**? Yêu cầu: **viết bằng `NOT IN`**, và phải ra đúng.
 
 > ⚠️ Câu này có hai cái bẫy. Bẫy đầu là NULL: nếu bạn ra `0`, hãy đọc lại [module 03 mục 5](./03-null-and-three-valued-logic.md). Bẫy thứ hai là hiệu năng: nếu câu đã đúng mà chạy quá 1 phút, hủy nó, chạy `SET work_mem = '64MB';` rồi chạy lại. Ghi lại **cả hai** thời gian vào `explain.md`, rồi viết thêm một phiên bản bằng `NOT EXISTS` và đo. Bạn sẽ hiểu tường tận vì sao ở [L2 · Thuật toán JOIN](../3-engine-internals/03-join-algorithms.md).
 
@@ -162,7 +162,7 @@ Với `explain.md`, bạn **chưa** cần hiểu hết mọi node. Mục tiêu l
 
 **Q24.** 3 danh mục có doanh thu cao nhất, tính từ **dòng đơn hàng** (`line_total`) của đơn `delivered`. Dòng có SKU đã bị xóa không tính được danh mục, nên bỏ qua. Cho tên danh mục đứng đầu và doanh thu của nó.
 
-**Q25.** ⭐ Với sản phẩm `id = 1`: tổng thành tiền đã bán, và số review. Trả về 1 hàng, 2 cột.
+**Q25.** ⭐ Với sản phẩm `id = 1`: tổng thành tiền ở các đơn `delivered`, và số review. Trả về 1 hàng, 2 cột.
 
 > Viết bằng **một** chuỗi JOIN `products → skus → order_items` và `products → reviews` trước. Ghi lại con số. Rồi viết lại cho đúng. Câu sai lệch **gấp mấy lần**? Con số đó bằng gì?
 
@@ -176,7 +176,7 @@ Với `explain.md`, bạn **chưa** cần hiểu hết mọi node. Mục tiêu l
 
 **Q29.** Self join: có bao nhiêu **cặp** SKU thuộc cùng một sản phẩm mà giá chênh nhau hơn 4 triệu? Mỗi cặp chỉ đếm một lần.
 
-**Q30.** Tổng số lượng (`quantity`) đã bán của sản phẩm `id = 42`, cộng qua mọi SKU của nó.
+**Q30.** Tổng số lượng (`quantity`) đã giao của sản phẩm `id = 42`, cộng qua mọi SKU của nó trong các đơn `delivered`.
 
 ---
 
@@ -192,7 +192,7 @@ Với `explain.md`, bạn **chưa** cần hiểu hết mọi node. Mục tiêu l
 
 **Q34.** Có bao nhiêu shop đang có ít nhất một sản phẩm nháp (`draft`, chưa xóa)? Dùng `EXISTS`.
 
-**Q35.** Có bao nhiêu shop có doanh thu vượt **120%** doanh thu trung bình của một shop?
+**Q35.** Có bao nhiêu shop có doanh thu vượt **120%** doanh thu trung bình của toàn bộ shop, tính shop chưa giao đơn là 0?
 
 **Q36.** 3 đơn có giá trị cao nhất của shop `id = 1`, bằng nhau thì `id` nhỏ trước. Cho 3 `id` đơn.
 
@@ -214,7 +214,7 @@ Với `explain.md`, bạn **chưa** cần hiểu hết mọi node. Mục tiêu l
 
 **Q41.** Chỉ xét các ngày `days_ago` từ 1 tới 30: **lọc khoảng này trước**, rồi so số đơn của mỗi ngày với ngày liền trước nó **trong khoảng đó** (ngày liền trước = `days_ago` lớn hơn 1). Ngày `days_ago = 30` không có ngày liền trước trong khoảng nên không tính. Ngày nào tăng nhiều nhất? Cho `days_ago` và mức tăng.
 
-**Q42.** Tỷ trọng doanh thu (tính từ `line_total` của **mọi** dòng có SKU còn tồn tại, không lọc trạng thái đơn) của từng danh mục trên tổng, làm tròn 2 chữ số. Danh mục đứng đầu chiếm bao nhiêu %?
+**Q42.** Tỷ trọng tổng giá trị đặt hàng (tính từ `line_total` của **mọi** dòng có SKU còn tồn tại, không lọc trạng thái đơn) của từng danh mục trên tổng, làm tròn 2 chữ số. Danh mục đứng đầu chiếm bao nhiêu %?
 
 **Q43.** Giá trị **trung vị** của đơn `delivered`? So với giá trị trung bình, cái nào lớn hơn, và điều đó nói gì về phân phối giá trị đơn?
 
@@ -248,6 +248,8 @@ Với `explain.md`, bạn **chưa** cần hiểu hết mọi node. Mục tiêu l
 
 Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Nam: dấu `.` phân cách hàng nghìn, dấu `,` trước phần thập phân.
 
+Ra đúng số rồi mà vẫn muốn so cách viết? Có [lời giải SQL tham khảo cho 50 câu](./solutions/50-queries.sql) — nhưng **chỉ mở sau khi câu của bạn đã ra đúng số**. Đọc lời giải trước khi tự vật lộn giống xem đáp án ô chữ: thấy hiểu ngay, quên ngay. Và đúng số chưa chắc đã đúng ý: thử bẻ query của bạn bằng dữ liệu nhỏ như ở [Gian hàng ba phút](../labs/02-mini-sql.md) — thêm một hàng trùng, một NULL, một nhóm rỗng — xem nó còn đứng vững không.
+
 <details>
 <summary><b>Nhóm A</b> (1–8)</summary>
 
@@ -257,8 +259,8 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 | Q2 | **2.633** |
 | Q3 | **10** shop · `id` 13, 35 |
 | Q4 | **3.000** |
-| Q5 | **72.240** |
-| Q6 | **75.662** |
+| Q5 | **71.427** |
+| Q6 | **75.587** |
 | Q7 | **2.514.311** |
 | Q8 | **10.887**. Nếu ra 11.294, bạn đã lấy `days_ago` từ 0 tới **30**, tức 31 ngày |
 
@@ -271,7 +273,7 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 | --- | --- |
 | Q9 | **40.000**. Cách "tự nhiên" `city <> 'TP.HCM'` cho 35.000, sót 5.000 khách NULL. Sửa bằng `IS DISTINCT FROM` hoặc `OR city IS NULL` |
 | Q10 | **75,00** |
-| Q11 | **5.474** dòng · **28.807.298.000,00** |
+| Q11 | **5.474** dòng · **28.857.296.000,00** |
 | Q12 | **10.000**. `NOT IN` không lọc NULL cho ra **0**. Đo trên máy kiểm chứng: `NOT IN` với `work_mem` mặc định 4MB chạy **hơn 2 phút** (phải hủy); với 64MB chạy khoảng **0,2 giây**; `NOT EXISTS` khoảng **0,08 giây** |
 | Q13 | **5** thành phố · **5.000** khách |
 | Q14 | **494** |
@@ -284,13 +286,13 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 | Câu | Đáp số |
 | --- | --- |
 | Q15 | `delivered` 203.636 · **`confirmed` 29.091** · `shipping` 29.091 · `pending` 26.182 · `cancelled` 12.000. `confirmed` và `shipping` hòa nhau, và luật hòa theo tên đặt `confirmed` lên trước |
-| Q16 | **2.793.479.993.000,00** |
-| Q17 | 106 · 142 · 54. Đầu bảng: shop **106**, **25.443.780.000,00** |
+| Q16 | **2.785.496.074.000,00** |
+| Q17 | 94 · 34 · 74. Đầu bảng: shop **94**, **27.576.050.000,00** |
 | Q18 | **8** |
 | Q19 | **Thời trang nam** (`id = 1`), **1.038** sản phẩm |
 | Q20 | **2.000** |
 | Q21 | **8.000** |
-| Q22 | **3.978.981.518.000,00** |
+| Q22 | **3.973.593.205.000,00** |
 
 </details>
 
@@ -299,14 +301,14 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 
 | Câu | Đáp số |
 | --- | --- |
-| Q23 | Cuối bảng: **TP.HCM**, **464.076.615.000,00** |
-| Q24 | **Máy tính**, **384.737.700.000,00** (tiếp theo: Phụ kiện, Làm đẹp) |
-| Q25 | **22.327.000,00** · **4** review. Câu fan-out cho 89.308.000,00, tức sai **gấp 4 lần**, đúng bằng số review |
+| Q23 | Cuối bảng: **TP.HCM**, **460.394.170.000,00** |
+| Q24 | **Sách**, **390.212.209.000,00** (tiếp theo: Thực phẩm, Thời trang nữ) |
+| Q25 | **34.811.000,00** · **4** review. Câu fan-out cho 139.244.000,00, tức sai **gấp 4 lần**, đúng bằng số review |
 | Q26 | **11.636**. Nếu đặt `rating >= 4` ở `WHERE`, `LEFT JOIN` biến thành `INNER JOIN` và kết quả sai |
 | Q27 | **5.474**. Trùng với Q11 vì mỗi đơn có tối đa một dòng như vậy. Bạn kiểm chứng được điều đó không? |
 | Q28 | **60.000** |
 | Q29 | **1.804** |
-| Q30 | **109** |
+| Q30 | **70** |
 
 </details>
 
@@ -317,10 +319,10 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 | --- | --- |
 | Q31 | **22.496** |
 | Q32 | **4.000** |
-| Q33 | **23.349** |
+| Q33 | **23.781** |
 | Q34 | **190** |
 | Q35 | **48** |
-| Q36 | **6600 · 46600 · 86600** (cả ba cùng 9.972.000,00; chỉ luật hòa mới quyết định thứ tự) |
+| Q36 | **10600 · 26600 · 42600** (cả ba cùng 9.962.000,00; chỉ luật hòa mới quyết định thứ tự) |
 | Q37 | `days_ago` 0→6: **266 · 570 · 540 · 540 · 544 · 510 · 516** |
 
 </details>
@@ -330,12 +332,12 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 
 | Câu | Đáp số |
 | --- | --- |
-| Q38 | Hà Nội → shop **30** · Hải Phòng → shop **198**. Đầy đủ: Cần Thơ 54 · Đà Nẵng 142 · Hải Phòng 198 · Hà Nội 30 · TP.HCM 106 |
+| Q38 | Hà Nội → shop **10** · Hải Phòng → shop **178**. Đầy đủ: Cần Thơ 94 · Đà Nẵng 182 · Hải Phòng 178 · Hà Nội 10 · TP.HCM 6 |
 | Q39 | **3935, 13623** |
-| Q40 | **19.628.444.000,00** |
+| Q40 | **19.770.208.000,00** |
 | Q41 | `days_ago` **22**, tăng **41** đơn. Nếu ra `days_ago` 30, tăng 71: bạn đã tính `lag` trên toàn bộ dữ liệu rồi mới lọc, nên ngày 30 được so với ngày 31 nằm ngoài khoảng. Window chạy **sau** `WHERE` ([module 07](./07-window-functions.md#nó-chạy-ở-bước-nào)): lọc ở đâu quyết định `lag` nhìn thấy gì |
-| Q42 | **Máy tính 13,54%** |
-| Q43 | Trung vị **13.574.000** · trung bình ≈ **13.718.007**. Trung bình lớn hơn trung vị: phân phối lệch phải, vài đơn rất lớn kéo trung bình lên |
+| Q42 | **Sách 12,71%** |
+| Q43 | Trung vị **13.495.500** · trung bình ≈ **13.678.800**. Trung bình lớn hơn trung vị: phân phối lệch phải, vài đơn rất lớn kéo trung bình lên |
 | Q44 | Trung bình **385,6** ngày · lớn nhất **540** · nhỏ nhất **45** |
 
 </details>
@@ -350,7 +352,7 @@ Chỉ mở **sau khi** viết xong cả nhóm. Số viết theo kiểu Việt Na
 | Q47 | **4893 · 12298 · 23420** |
 | Q48 | `RETURNING` đếm được **4.199** · trong transaction còn **0** · sau `ROLLBACK` lại là **4.199** |
 | Q49 | **179** |
-| Q50 | TP.HCM: **40** shop · **2.493** sản phẩm · **464.076.615.000,00** · **20,00%**. Phiên bản JOIN `orders` và `products` trong cùng một lượt (lọc sản phẩm đang bán ngay ở `ON`) cho doanh thu TP.HCM **35.521.784.233.000,00**, sai **gấp khoảng 76,5 lần**. Con số sai của bạn có thể khác tùy cách lọc, nhưng sẽ lớn hơn **hàng chục lần** |
+| Q50 | TP.HCM: **40** shop · **2.493** sản phẩm · **460.394.170.000,00** · **20,00%**. Phiên bản JOIN `orders` và `products` trong cùng một lượt (lọc sản phẩm đang bán ngay ở `ON`) cho doanh thu TP.HCM **35.346.418.513.000,00**, sai **gấp khoảng 76,8 lần**. Con số sai của bạn có thể khác tùy cách lọc, nhưng sẽ lớn hơn **hàng chục lần** |
 
 </details>
 

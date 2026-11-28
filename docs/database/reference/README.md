@@ -16,3 +16,7 @@ Không phải tài liệu học theo thứ tự. Mở khi cần.
 ## Sổ tay học tập của bạn
 
 [ROADMAP](../ROADMAP.md#6-lịch-học-mẫu) đề xuất tạo `my-notes/` và ghi lại sau mỗi module. Mục **"điều tôi vẫn chưa chắc"** là mục giá trị nhất — nó là danh sách việc cho lần ôn sau.
+
+## Ôn tập
+
+[24 câu ôn từ trí nhớ](./03-recall-cards.md) đi từ truy vấn SQL đến phục hồi và chọn kiến trúc.

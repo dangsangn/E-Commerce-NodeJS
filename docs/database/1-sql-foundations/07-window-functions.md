@@ -305,7 +305,7 @@ FROM orders WHERE shop_id = 1
 ORDER BY placed_at, id LIMIT 10;
 ```
 
-→ **Phải thấy:** `cuoi_sai` **giống nhau trong cùng một ngày** (ngày đầu có 4 đơn: cả 4 hàng cùng một giá trị) và bằng `total_amount` của **một** đơn trong ngày đó; ngày chỉ có một đơn thì bằng chính đơn đó. `cuoi_sai_2` — thêm `id` để `ORDER BY` không còn trùng — bằng đúng `total_amount` của **chính hàng đó**. `cuoi_dung` giống nhau ở mọi hàng: `4380000.00`, giá trị đơn cuối cùng của shop. · **Ý nghĩa:** frame mặc định kết thúc ở peer cuối của hàng hiện tại. Trong DB thực hành mọi đơn có cùng giờ đặt ([đặc điểm dữ liệu](../labs/README.md#đặc-điểm-dữ-liệu-cần-biết)), nên `ORDER BY placed_at` hòa rất nhiều — giống dữ liệu thật khi bạn sắp theo ngày.
+→ **Phải thấy:** `cuoi_sai` **giống nhau trong cùng một ngày** (ngày đầu có 4 đơn: cả 4 hàng cùng một giá trị) và bằng `total_amount` của **một** đơn trong ngày đó; ngày chỉ có một đơn thì bằng chính đơn đó. `cuoi_sai_2` — thêm `id` để `ORDER BY` không còn trùng — bằng đúng `total_amount` của **chính hàng đó**. `cuoi_dung` giống nhau ở mọi hàng: `460000.00`, giá trị đơn cuối cùng của shop. · **Ý nghĩa:** frame mặc định kết thúc ở peer cuối của hàng hiện tại. Trong DB thực hành mọi đơn có cùng giờ đặt ([đặc điểm dữ liệu](../labs/README.md#đặc-điểm-dữ-liệu-cần-biết)), nên `ORDER BY placed_at` hòa rất nhiều — giống dữ liệu thật khi bạn sắp theo ngày.
 
 
 ### Nhóm tổng hợp dùng làm window
@@ -498,7 +498,7 @@ SELECT id, shop_id, total_amount,
        sum(total_amount) OVER (PARTITION BY shop_id ORDER BY placed_at) AS b,
        sum(total_amount) OVER (PARTITION BY shop_id ORDER BY placed_at
                                ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS c
-FROM orders WHERE shop_id = 1 ORDER BY placed_at LIMIT 15;
+FROM orders WHERE shop_id = 1 ORDER BY placed_at, id LIMIT 15;
 ```
 
 Trả lời:
@@ -506,9 +506,9 @@ Trả lời:
 - `a` và `c` có bằng nhau không? Vì sao?
 - Frame ngầm định của `b` là gì?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-`a` = `c` = **7.598.978.000,00** ở mọi hàng (tổng cả shop 1). `b` là cộng dồn và **nhảy bậc theo ngày**: 4 hàng đầu (cùng ngày) đều là 8.534.000,00, hàng 5 là 10.026.000,00, 5 hàng tiếp theo đều là 37.188.000,00. Frame ngầm định của `b`: `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` — tới hết các peer cùng `placed_at`.
+`a` = `c` = **6.871.858.000,00** ở mọi hàng (tổng cả shop 1). `b` là cộng dồn và **nhảy bậc theo ngày**: 4 hàng đầu (cùng ngày) đều là 17.152.000,00, hàng 5 là 24.424.000,00 và 5 hàng tiếp theo đều là 43.074.000,00. Frame ngầm định của `b`: `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` — tới hết các peer cùng `placed_at`.
 
 </details>
 
@@ -530,7 +530,7 @@ Hai cột khác nhau ở đâu? **Giải thích bằng định nghĩa `ROWS`/`RA
 
 Rồi: nếu bạn đang làm "tổng cộng dồn doanh thu theo ngày" và có nhiều đơn cùng ngày, cột nào cho kết quả bạn muốn?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 `rows_mode`: 10, 20, 30, ..., 90 (tăng đều từng hàng). `range_mode`: **20, 20, 50, 50, 50, 80, 80, 80, 90** — các hàng cùng `nhom` (nhóm 0 có id 1–2, nhóm 1 có id 3–5, nhóm 2 có id 6–8) nhận cùng giá trị là tổng tới hết nhóm. Với báo cáo theo ngày, câu trả lời phụ thuộc đơn vị bạn muốn: mỗi **ngày** một giá trị → `RANGE` (hoặc tốt hơn: gom theo ngày trước rồi `ROWS`); mỗi **đơn** một giá trị → `ROWS` kèm tie-breaker `ORDER BY placed_at, id`.
 
@@ -549,6 +549,25 @@ ORDER BY placed_at LIMIT 10;
 
 Cột `cuoi` có đúng là giá trị cuối cùng không? Sửa lại cho đúng, và **giải thích bằng frame mặc định**.
 
+<details><summary>Đáp án</summary>
+
+Frame mặc định với `ORDER BY` kết thúc ở hàng cuối cùng đồng hạng với hàng hiện tại. `last_value` đọc cuối frame đó. Mở frame đến cuối partition và phân định các đơn cùng thời điểm bằng `id`:
+
+```sql
+SELECT shop_id, placed_at, total_amount,
+       first_value(total_amount) OVER w AS dau,
+       last_value(total_amount) OVER w AS cuoi
+FROM orders WHERE shop_id = 1
+WINDOW w AS (
+    PARTITION BY shop_id ORDER BY placed_at, id
+    ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING
+)
+ORDER BY placed_at, id
+LIMIT 10;
+```
+
+</details>
+
 ### Bài 4 — Ba hàm xếp hạng
 
 ```sql
@@ -556,14 +575,14 @@ SELECT product_name, sum(quantity) AS sl,
        row_number() OVER (ORDER BY sum(quantity) DESC) AS rn,
        rank()       OVER (ORDER BY sum(quantity) DESC) AS rk,
        dense_rank() OVER (ORDER BY sum(quantity) DESC) AS dr
-FROM order_items GROUP BY product_name ORDER BY sl DESC LIMIT 80;
+FROM order_items GROUP BY product_name ORDER BY sl DESC, product_name LIMIT 405;
 ```
 
 Tìm chỗ ba cột khác nhau. Với câu hỏi *"cho tôi top 3 sản phẩm bán chạy"*, dùng hàm nào? Có **hai** câu trả lời đúng tùy cách hiểu "top 3" — nêu cả hai.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-**77** sản phẩm hòa nhau ở `sl = 165`, nên 77 hàng đầu đều có `rk = dr = 1`, còn `rn` chạy 1 → 77. Ba cột tách nhau ở hàng 78 (`sl = 164`): `rn = 78`, `rk = 78`, `dr = 2`. "Top 3": `row_number() <= 3` cho đúng 3 hàng nhưng **chọn bừa** 3 trong 77 sản phẩm hòa; `rank() <= 3` cho **77** hàng; `dense_rank() <= 3` cho **384** hàng (ba mức 165, 164, 163). Đây là lý do module 10 luôn ghi rõ luật hòa.
+**400** sản phẩm hòa ở `sl = 153`. Chúng cùng `rk = dr = 1` và có `rn` từ 1 đến 400. Mức kế tiếp có `rk = 401` và `dr = 2`. Lọc `row_number() <= 3` cho 3 hàng, `rank() <= 3` cho 400 hàng và `dense_rank() <= 3` cho 1.850 hàng (ba mức 153, 152, 151). Nếu cần chọn đúng ba hàng ổn định, thêm tiêu chí phân xử vào cửa sổ của `row_number()`, giữ nguyên cửa sổ của hai hàm xếp hạng để chúng vẫn nhận ra nhóm hòa.
 
 </details>
 
@@ -580,10 +599,10 @@ Viết SQL cho:
 
 Câu 6 là nền của phân tích **tần suất mua hàng** — một chỉ số kinh doanh quan trọng.
 
-<details><summary>Đáp số (các câu có số cố định)</summary>
+<details><summary>Đáp án (các câu có số cố định)</summary>
 
-3. Giá trị cộng dồn ở ngày cuối = tổng doanh thu 90 ngày = **458.766.743.000,00**.
-5. Shop đứng đầu (106) chiếm **0,91%**; shop 142 cũng làm tròn ra 0,91%.
+3. Giá trị cộng dồn ở ngày cuối = tổng doanh thu 90 ngày = **457.904.557.000,00**.
+5. Shop đứng đầu (94) chiếm khoảng **0,99%**.
 6. **250.000** khoảng cách (50.000 khách × 5, vì mỗi khách đúng 6 đơn); trung bình **77,1** ngày, nhỏ nhất **0**, lớn nhất **483**. Câu 2 và 4 phụ thuộc ngày tuyệt đối nên không có số chung.
 
 </details>
@@ -606,7 +625,7 @@ ANALYZE don_shop1;
 
 Rồi suy ra: (b) là O(n²) theo số đơn mỗi shop, (a) là một lần sort. Nếu mẫu lớn gấp 200 lần (toàn bảng), mỗi cách chậm đi khoảng bao nhiêu?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Trên 1.500 đơn: (a) khoảng **2–3 ms** (`WindowAgg` trên một `Sort`); (b) khoảng **300 ms** (`SubPlan` với `loops=1500`, mỗi vòng quét lại 1.500 hàng) — chênh **khoảng 100 lần**. Hai cách cho cùng thứ hạng ở cả 1.500 đơn khi (a) dùng `rank() OVER (PARTITION BY shop_id ORDER BY total_amount DESC)`. Toàn bảng: (a) chạy trên `orders` mất khoảng **0,4 giây** (cỡ 200 lần mẫu, cộng sort tràn đĩa); (b) nếu subquery quét cả `orders` thì mỗi vòng đắt hơn ~200 lần và số vòng nhiều hơn 200 lần — cỡ **40.000 lần** mẫu, tức **vài giờ**.
 
@@ -627,6 +646,12 @@ FROM orders;
 2. Tạo `CREATE INDEX ON orders (shop_id, placed_at);`
 3. Chạy lại. Node `Sort` còn không?
 4. **Giải thích** vì sao index loại bỏ được bước sort
+
+<details><summary>Đáp án</summary>
+
+Dấu hiệu sort tràn đĩa là `Sort Method: external merge` và dòng `Disk`. B-tree `(shop_id, placed_at)` có cùng thứ tự mà `WindowAgg` cần, nên plan dùng index theo đúng chiều có thể bỏ `Sort`. Nếu vẫn thấy `Sort`, đối chiếu chi phí của quét toàn bảng với quét index và ghi lại lựa chọn thực tế.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

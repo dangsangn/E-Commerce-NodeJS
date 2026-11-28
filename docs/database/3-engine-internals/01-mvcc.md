@@ -487,12 +487,18 @@ Tạo lại `inv_lab`, rồi chạy `UPDATE inv_lab SET stock_on_hand = stock_on
 
 Sau **mỗi** bước, ghi lại `xmin`, `xmax`, `ctid`. Rồi vẽ ra giấy **mọi phiên bản** mà hàng này từng có, mỗi phiên bản ghi rõ `xmin`/`xmax` và trạng thái sống/chết.
 
-**Tự chấm:** trên máy kiểm chứng, `ctid` đi theo chuỗi **`(0,9)` → `(0,186)` → `(0,187)` → `(0,186)` → `(0,186)` (sau `DELETE` bị hủy, chỉ `xmax` thay đổi) → `(0,187)`**. Hai điều bất ngờ cần giải thích được:
+<details><summary>Đáp án</summary>
+
+**Tự chấm:** trên máy kiểm chứng, `ctid` đi theo chuỗi **`(0,9)` → `(0,186)` → `(0,187)` → `(0,186)` → `(0,186)` (sau `DELETE` bị hủy, chỉ `xmax` thay đổi) → `(0,187)`**.
 
 1. Vì sao `sku_id = 1` bị đẩy ra tận page 270, còn `sku_id = 10` lại ở lại page 0? (Gợi ý: phiên bản chết của `sku_id = 1` đã để lại gì trên page 0?)
 2. Vì sao vị trí `(0,186)` được **dùng lại** dù chưa hề chạy `VACUUM`? Đọc lại đoạn về *page pruning* ở [mục 7](#7-hot-update-và-fillfactor), và để ý hai trường hợp khác nhau: phiên bản chết của `sku_id = 1` (không HOT, để lại con trỏ `LP_DEAD`) và các phiên bản chết của `sku_id = 10` (nằm trong chuỗi HOT).
 
 Nếu chuỗi `ctid` của bạn khác, điều đó bình thường: nó phụ thuộc vào chỗ trống còn lại trên page. Điều không được khác là **`xmin` đổi sau mỗi `UPDATE`** và **`DELETE` bị hủy không đổi `ctid`**.
+
+Vẽ chuỗi gồm bản gốc và bốn phiên bản do bốn UPDATE commit tạo ra. Mỗi UPDATE đặt XID của nó vào `xmax` của bản trước và `xmin` của bản mới. DELETE bị rollback không chuyển hàng sang `ctid` mới. XID ghi ở `xmax` của lần DELETE đó không có hiệu lực vì transaction đã hủy. Slot của một phiên bản HOT hết người đọc có thể được dọn và dùng lại nhờ page pruning. Bản non-HOT có thể chuyển sang page khác khi page cũ thiếu chỗ. Con trỏ cần tra qua index có thể còn tồn tại cho tới khi được dọn.
+
+</details>
 
 ### Bài 2 — Tự tạo bloat, rồi tự chữa ⭐
 
@@ -502,9 +508,15 @@ Nếu chuỗi `ctid` của bạn khác, điều đó bình thường: nó phụ 
 4. Lặp lại 5 lần `UPDATE` nữa. Kích thước có tăng không?
 5. Chạy `VACUUM FULL`. Ghi kích thước.
 
+Câu hỏi: ở production, bạn chọn trạng thái nào, "bảng to nhưng ổn định" (sau bước 4) hay chạy `VACUUM FULL` định kỳ? Vì sao?
+
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** ở bước 2 bảng tăng **tuyến tính**, mỗi lần thêm khoảng 271 page (khoảng 6 lần kích thước ban đầu sau 5 lần). Ở bước 3 kích thước **không giảm**. Ở bước 4 kích thước **không tăng** (hoặc gần như không), vì đã có chỗ trống để tái sử dụng. Ở bước 5 bảng về lại khoảng 271 page. Nếu bước 4 vẫn tăng mạnh, bạn quên bước 3.
 
-Câu hỏi: ở production, bạn chọn trạng thái nào, "bảng to nhưng ổn định" (sau bước 4) hay chạy `VACUUM FULL` định kỳ? Vì sao?
+`VACUUM` thường giải phóng chỗ cho lần ghi sau và đôi khi cắt được các page trống ở cuối bảng. `VACUUM FULL` viết lại bảng gọn hơn nhưng đòi khóa độc quyền. Với workload cập nhật lặp lại, chọn trạng thái ổn định sau vacuum thường nếu chỗ trống tiếp tục được dùng. Ghi kích thước sau từng bước bằng `pg_relation_size('inv_lab')` và so cùng đơn vị byte hoặc page.
+
+</details>
 
 ### Bài 3 — Chứng minh luật vàng: đọc không chặn ghi
 
@@ -514,7 +526,13 @@ Hai cửa sổ. A mở `REPEATABLE READ` và chạy một câu `SELECT` trên `i
 2. Bây giờ A chạy `SELECT ... FOR UPDATE` trên một hàng, **không** `COMMIT`. B `UPDATE` hàng đó. B có phải chờ không? Vì sao lần này khác?
 3. Kiểm tra từ cửa sổ thứ ba: `SELECT pid, wait_event_type, wait_event, state FROM pg_stat_activity WHERE datname = 'lab';`
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** ① **không** chờ · ② **có** chờ, vì `FOR UPDATE` là **ghi** (nó ghi `xmax` vào hàng để khóa), nên đây là ghi-ghi · ③ phiên B có `wait_event_type = Lock`, `wait_event = transactionid`.
+
+SELECT thường không giữ khóa hàng, nên B cập nhật được. `SELECT ... FOR UPDATE` giữ khóa hàng, nên B chờ A kết thúc nếu cùng đụng hàng đó. Dùng fixture riêng hoặc mở transaction mới cho lượt hai. Nếu A tiếp tục dùng snapshot REPEATABLE READ cũ sau khi B đã commit UPDATE lên chính hàng đó, lần khóa của A có thể báo `40001`. Từ phiên quan sát, đối chiếu `pg_blocking_pids(pid)` với PID của A.
+
+</details>
 
 ### Bài 4 — Tìm transaction đang giữ VACUUM ⭐⭐
 
@@ -525,7 +543,22 @@ Mô phỏng sự cố ở mục 8, nhưng lần này bạn đóng vai người t
 3. Viết **một** câu query trên `pg_stat_activity` chỉ ra đúng phiên thủ phạm, không cần biết trước `pid`.
 4. Ngắt nó bằng `SELECT pg_terminate_backend(<pid>);`, rồi chứng minh `VACUUM` đã dọn được.
 
+<details><summary>Đáp án</summary>
+
 **Tự chấm:** query của bạn phải tìm theo `backend_xmin` (sắp theo `age(backend_xmin)` giảm dần), không chỉ theo `state`. Bạn sẽ thấy phiên `pg_sleep(600)` **cũng** giữ `backend_xmin`: câu lệnh đang chạy nào cũng cầm snapshot của chính nó. Nhưng mốc của nó **mới hơn**, nên nó không phải thủ phạm chặn những hàng chết cũ. Giải thích bằng [mục 4](#4-snapshot--mỗi-transaction-thấy-một-thế-giới): mỗi phiên có snapshot được chụp khi nào, và `VACUUM` bị giới hạn bởi snapshot **cũ nhất**.
+
+```sql
+SELECT pid, state, xact_start, backend_xmin, age(backend_xmin) AS xmin_age
+FROM pg_stat_activity
+WHERE datname = current_database()
+  AND pid <> pg_backend_pid()
+  AND backend_xmin IS NOT NULL
+ORDER BY age(backend_xmin) DESC, pid;
+```
+
+Trong kịch bản, phiên REPEATABLE READ giữ snapshot cũ nhất. Phiên idling ngoài transaction không giữ snapshot và câu đang chạy có thể giữ snapshot mới hơn. Sau khi kết thúc phiên cũ, chạy lại VACUUM để kiểm tra số tuple không thể dọn đã giảm. Khi điều tra ngoài lab, kiểm tra cả XID được cấp, replication slot và prepared transaction nếu danh sách session không giải thích được mốc giữ.
+
+</details>
 
 ### Bài 5 — Thiết kế lại cho một bộ đếm nóng
 
@@ -536,6 +569,15 @@ Nghiệp vụ: mỗi lần khách xem trang sản phẩm, tăng `products.view_c
 3. Đề xuất 2 thiết kế thay thế. Với mỗi thiết kế: đánh đổi gì, và **điều kiện nào** làm nó thành lựa chọn sai?
 
 Không có đáp số duy nhất. Tiêu chí: mỗi chi phí ở câu 1 phải gắn với một cơ chế cụ thể trong module này, không chỉ "vì nó chậm".
+
+<details><summary>Đáp án</summary>
+
+Mỗi lượt ghi khóa hàng, tạo phiên bản và WAL, rồi làm tăng việc pruning/vacuum. Nhiều writer trên cùng khóa tuần tự hóa và có thể chờ nhau. Index trực tiếp trên cột thay đổi làm UPDATE này mất cơ hội HOT, kéo theo cập nhật index và công dọn. Hai phương án mẫu:
+
+- Ghi sự kiện rồi gom theo sản phẩm và ghi tổng tăng theo lô. Có thể replay nếu có ID sự kiện và dấu mốc xử lý. Đổi lại số đếm trễ, không phù hợp với yêu cầu tăng hiển thị theo từng request.
+- Chia bộ đếm thành nhiều hàng `(product_id, shard)`. Mỗi lượt chọn một shard và cộng nguyên tử. Đọc bằng SUM hoặc cache tổng. Phù hợp khi cạnh tranh ghi là nút thắt, nhưng chi phí đọc và đối soát tăng.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

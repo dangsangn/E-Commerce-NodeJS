@@ -204,8 +204,7 @@ Trường hợp này `DISTINCT ON` (một lần quét + sort) thường tốt h�
 WITH don_da_giao AS (
   SELECT * FROM orders
   WHERE status = 'delivered'
-    -- 90 ngày tính tới ĐƠN MỚI NHẤT, không phải now(): ngày tuyệt đối trong DB
-    -- thực hành phụ thuộc lúc bạn seed
+    -- 90 ngày tính tới đơn mới nhất trong dữ liệu lab
     AND placed_at > (SELECT max(placed_at) FROM orders) - interval '90 days'
 ),
 doanh_thu_shop AS (
@@ -556,7 +555,7 @@ Viết một query cho mỗi loại:
 
 Rồi **cố tình gây lỗi** "more than one row returned" với scalar subquery, và sửa nó.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 1. **150.501** đơn (so với trung bình của chính shop, tính trên mọi trạng thái). Riêng `WHERE o.id <= 100`: **55** đơn. Gợi ý: bản tương quan chạy lại subquery cho **mỗi đơn**, mỗi lần quét 300.000 đơn — với 100 đơn đã mất khoảng 1–2 giây, toàn bảng là **hàng giờ**. Kiểm bản tương quan trên `o.id <= 100`, rồi viết lại bằng CTE tính trung bình mỗi shop **một lần** rồi JOIN để chạy toàn bảng (dưới 0,1 giây).
 2. Không có số cố định — kiểm bằng cách so trang 2 của bạn với `OFFSET 50` của cùng `ORDER BY`.
@@ -593,7 +592,7 @@ Cuối cùng, tạo `CREATE INDEX ON reviews (product_id);`, đo lại (a) và (
 
 **Kết luận của bạn về lời khuyên "đừng dùng subquery tương quan" là gì?**
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Không có viết lại: (a) là `SubPlan` và (c) là `Nested Loop Left Join`, cả hai đều `Seq Scan on reviews ... loops=100` (~84.000 buffers); (b) là `Hash Right Join` quét `reviews` một lần (~1.100 buffers). Máy kiểm chứng: (a) ≈ (c) ≈ 340 ms, (b) ≈ 9 ms — chênh **khoảng 40 lần**. Toàn bảng: (a) ≈ 20.000 × 3,4 ms ≈ **hơn một phút**, (b) vẫn cỡ vài chục ms. Có index trên `product_id`, (a) và (c) chuyển sang `Index Only Scan` mỗi vòng, còn khoảng **1 ms** — nhanh hơn cả (b). Kết luận: subquery tương quan **trong `SELECT`** không tự được viết lại — nó chỉ ổn khi bảng bên trong có index cho cột tương quan.
 
@@ -609,6 +608,12 @@ WITH t AS NOT MATERIALIZED (SELECT * FROM orders) SELECT * FROM t WHERE id = 1;
 ```
 
 Phiên bản nào đẩy được `WHERE id = 1` vào trong? Chênh lệch thời gian bao nhiêu? **Giải thích vì sao `MATERIALIZED` chậm hơn ở đây, nhưng có trường hợp nó nhanh hơn.**
+
+<details><summary>Đáp án</summary>
+
+Hai bản mặc định và `NOT MATERIALIZED` có thể nhập CTE vào query ngoài và dùng `Index Scan` theo khóa chính. Bản `MATERIALIZED` giữ hai tầng, đọc `orders` để tạo kết quả CTE rồi mới lọc khi `CTE Scan`. Dùng `EXPLAIN (ANALYZE, BUFFERS)` và so `Execution Time`. Materialization có thể có lợi khi nhiều nhánh đọc lại cùng một kết quả đắt để tính.
+
+</details>
 
 ### Bài 4 — CTE đệ quy
 
@@ -635,7 +640,7 @@ Rồi **tự tạo vòng lặp**: `UPDATE danh_muc_cay SET parent_id = 6 WHERE i
 
 Cuối cùng: thêm ràng buộc ngăn vòng lặp xuất hiện ngay từ đầu.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 1. 7 hàng, độ sâu `Thời trang` 0 · `Nam`, `Nữ` 1 · `Áo`, `Quần` 2 · `Áo thun`, `Áo sơ mi` 3.
 2. Tổ tiên của 6: **4 (`Áo`) → 2 (`Nam`) → 1 (`Thời trang`)**.
@@ -658,6 +663,40 @@ Giới hạn ở sản phẩm của **shop 1** (`WHERE p.shop_id = 1`, hoặc JO
 
 Rồi thêm index `CREATE INDEX ON reviews (product_id, created_at DESC);` và **đo lại cả ba**. Thứ hạng có đổi không? Đây là bài học quan trọng: **index thay đổi câu trả lời "cách nào nhanh nhất"**.
 
+<details><summary>Đáp án</summary>
+
+Các câu dùng cùng tiêu chí phụ `id DESC` để kết quả ổn định khi trùng giờ. Bản mảng trả một dòng mỗi sản phẩm, hai bản còn lại trả một dòng mỗi review.
+
+```sql
+SELECT p.id, r.id AS review_id
+FROM products p
+CROSS JOIN LATERAL (
+    SELECT id FROM reviews WHERE product_id = p.id
+    ORDER BY created_at DESC, id DESC LIMIT 3
+) r
+WHERE p.shop_id = 1;
+
+SELECT product_id, id AS review_id
+FROM (
+    SELECT r.product_id, r.id,
+           row_number() OVER (PARTITION BY r.product_id ORDER BY r.created_at DESC, r.id DESC) AS rn
+    FROM reviews r JOIN products p ON p.id = r.product_id
+    WHERE p.shop_id = 1
+) ranked
+WHERE rn <= 3;
+
+SELECT p.id,
+       (SELECT array_agg(r.id ORDER BY r.created_at DESC, r.id DESC)
+        FROM (SELECT id, created_at FROM reviews WHERE product_id = p.id
+              ORDER BY created_at DESC, id DESC LIMIT 3) r) AS review_ids
+FROM products p
+WHERE p.shop_id = 1;
+```
+
+So thời gian và buffer trước/sau khi thêm index. Nếu plan dùng index, tìm `Index Cond` theo `product_id` và kiểm tra `Sort` còn cần để phân định các hàng trùng thời điểm hay không.
+
+</details>
+
 ### Bài 6 — Viết lại cho dễ đọc
 
 Query này đúng nhưng khó đọc. Viết lại bằng CTE, đặt tên có nghĩa cho từng bước:
@@ -675,6 +714,28 @@ ORDER BY y.doanh_thu DESC;
 ```
 
 So `EXPLAIN` trước và sau — có khác không? (Nếu không khác, đó là bằng chứng CTE **không** làm chậm ở PG12+.)
+
+<details><summary>Đáp án</summary>
+
+```sql
+WITH customer_counts AS (
+    SELECT city, count(*) AS so_khach
+    FROM customers WHERE city IS NOT NULL GROUP BY city
+), delivered_revenue AS (
+    SELECT c.city, sum(o.total_amount) AS doanh_thu
+    FROM orders o JOIN customers c ON c.id = o.customer_id
+    WHERE o.status = 'delivered' AND c.city IS NOT NULL
+    GROUP BY c.city
+)
+SELECT c.city, c.so_khach, r.doanh_thu
+FROM customer_counts c JOIN delivered_revenue r USING (city)
+WHERE c.so_khach > 1000
+ORDER BY r.doanh_thu DESC;
+```
+
+So các node tổng hợp, lọc và JOIN. Nếu cả hai plan cùng cấu trúc, lần chạy đó cho thấy việc đặt tên bằng CTE không tạo thêm bước materialization.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

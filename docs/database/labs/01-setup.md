@@ -2,41 +2,26 @@
 
 > Mục tiêu: sau 15 phút bạn gõ được câu SQL đầu tiên trên 1,3 triệu hàng dữ liệu.
 
+Bạn sẽ có hai bãi tập. Lab này dựng **bãi lớn**: 1.300.212 dòng, đủ để thấy query chậm thật và index cứu nó thật. [Lab 02 · Gian hàng ba phút](./02-mini-sql.md) là **bãi nhỏ**: vài dòng để bạn tính kết quả bằng đầu trước khi hỏi máy.
+
 ---
 
 ## Bước 1 — Chạy PostgreSQL
 
-Dự án đã có `docker-compose.yml` với MongoDB, Redis, MySQL. Thêm service PostgreSQL:
-
-```yaml
-  postgres:
-    image: postgres:18
-    container_name: ecommerce_postgres_lab
-    environment:
-      POSTGRES_USER: lab
-      POSTGRES_PASSWORD: lab
-      POSTGRES_DB: lab
-    ports:
-      - '5433:5432'          # 5433 vì 5432 có thể đã bị Postgres cài sẵn chiếm
-    volumes:
-      - pg_lab_data:/var/lib/postgresql   # PG 18+: mount thư mục cha, KHÔNG phải .../data
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U lab -d lab']
-      interval: 5s
-      retries: 10
-
-# nhớ thêm vào mục volumes ở cuối file:
-#   pg_lab_data:
-```
+Repo đã khai báo sẵn service `postgres` (image `postgres:18`) và volume `pg_lab_data` trong `docker-compose.yml`. Mở terminal ở **thư mục gốc** `E-Commerce-NodeJS` rồi chạy:
 
 ```bash
-docker compose up -d postgres
-docker compose ps postgres          # đợi tới khi healthy
+docker compose up -d --wait postgres
+docker compose exec -T postgres psql -X -U lab -d lab -c 'SHOW server_version;'
 ```
+
+→ **Phải thấy:** một dòng bắt đầu bằng **18**. `--wait` giữ lệnh đầu tới khi container báo `healthy`, nên lệnh thứ hai không bị `connection refused`. Chạy lại hai lệnh này lúc container đã chạy cũng chẳng sao.
+
+Compose chỉ mở cổng trên **`127.0.0.1:5433`**: máy bạn kết nối được, người khác trong cùng mạng Wi-Fi thì không. Cổng là 5433 chứ không phải 5432 vì 5432 thường đã bị một Postgres cài sẵn chiếm.
 
 > ### ⚠️ Gặp `permission denied ... /var/run/docker.sock`?
 >
-> Đây là lỗi phổ biến nhất ở bước này, và **không phải lỗi cấu hình dự án** — tài khoản của bạn chưa nằm trong group `docker`.
+> Đây là lỗi phổ biến nhất ở bước này, và **không phải lỗi cấu hình dự án** — tài khoản Linux của bạn chưa nằm trong group `docker`.
 >
 > Kiểm tra: `groups | grep -q docker && echo "OK" || echo "CHƯA có quyền docker"`
 >
@@ -47,13 +32,13 @@ docker compose ps postgres          # đợi tới khi healthy
 > docker ps              # phải chạy được, không cần sudo
 > ```
 >
-> **Hoặc tạm thời:** thêm `sudo` vào mọi lệnh docker (`sudo docker compose up -d postgres`).
+> **Hoặc tạm thời:** thêm `sudo` vào mọi lệnh docker. Nhớ dùng `sudo` **nhất quán** — container tạo bằng `sudo` không nhìn thấy được bằng lệnh không `sudo`.
 >
-> ⚠️ Nếu dùng `sudo`, nhớ dùng `sudo` **nhất quán** — container tạo bằng `sudo` không nhìn thấy được bằng lệnh không `sudo`.
+> Dùng Docker Desktop (macOS, Windows, một số máy Linux)? Lỗi socket thường chỉ có nghĩa là **Docker Desktop chưa mở**. Mở nó lên, chờ biểu tượng cá voi đứng yên, rồi chạy lại. `docker context ls` cho biết bạn đang nói chuyện với daemon nào.
 
-> ⚠️ **Image `postgres:18` đổi chỗ lưu dữ liệu.** Từ bản 18, image chính thức lưu ở `/var/lib/postgresql/18/docker` và yêu cầu mount **`/var/lib/postgresql`**. Nếu copy cấu hình cũ mount vào `/var/lib/postgresql/data`, container sẽ báo lỗi và dừng ngay khi khởi động — đọc log bằng `docker compose logs postgres`.
+> ⚠️ **Image `postgres:18` đổi chỗ lưu dữ liệu.** Từ bản 18, image chính thức lưu ở `/var/lib/postgresql/18/docker` và yêu cầu mount **`/var/lib/postgresql`**. Nếu bạn copy cấu hình cũ mount vào `/var/lib/postgresql/data`, container báo lỗi rồi dừng ngay khi khởi động — đọc log bằng `docker compose logs postgres`.
 
-> ⚠️ **Luôn đặt mật khẩu, kể cả ở máy local.** Nếu `POSTGRES_PASSWORD` rỗng, container khởi động ở chế độ `trust` — ai kết nối tới cổng đó cũng vào được, không cần mật khẩu.
+> ⚠️ **Luôn đặt mật khẩu, kể cả ở máy local.** Nếu `POSTGRES_PASSWORD` rỗng, image từ chối khởi tạo; còn nếu ai đó "chữa cháy" bằng `POSTGRES_HOST_AUTH_METHOD=trust` thì bất kỳ ai tới được cổng đó cũng vào được, không cần mật khẩu.
 
 <details>
 <summary>Không dùng Docker được? Ba lựa chọn khác</summary>
@@ -81,11 +66,11 @@ export LAB_URL="postgresql://lab@localhost/lab?host=/tmp/pgl&port=54329"
 ```
 Dừng server: `$BIN/pg_ctl -D ./data stop`
 
-> ⚠️ Gói này chỉ có **server** (`initdb`, `pg_ctl`, `postgres`), **không kèm `psql`**. Lệnh `psql` ở trên cần bạn cài client riêng theo [Bước 1b](#bước-1b--cài-psql-client). Không có quyền cài gì cả? Dùng Docker ở Bước 1 và gõ `psql` bên trong container.
+> ⚠️ Gói này chỉ có **server** (`initdb`, `pg_ctl`, `postgres`), **không kèm `psql`** — cài client theo [Bước 1b](#bước-1b--cài-psql-client). Đường dẫn socket (`-k`) phải **ngắn dưới 107 ký tự** (giới hạn của Unix socket): dùng `/tmp/pgl`, đừng dùng đường dẫn sâu. `--auth=trust` chấp nhận được vì server chỉ nghe trên socket local (`listen_addresses=''`).
 
-> ⚠️ Đường dẫn socket (`-k`) phải **ngắn dưới 107 ký tự** — đó là giới hạn của Unix socket. Dùng `/tmp/pgl`, đừng dùng đường dẫn sâu.
+**③ Postgres online miễn phí** — Neon, Supabase... có gói free. DB thực hành nặng **khoảng 200 MB**: **kiểm tra giới hạn dung lượng của gói free** trước khi nạp. Bài `EXPLAIN` sẽ chậm hơn vì độ trễ mạng.
 
-**③ Postgres online miễn phí** — các dịch vụ như Neon hoặc Supabase có gói free. DB thực hành có **~1,3 triệu hàng, nặng ~208 MB**: **kiểm tra giới hạn dung lượng của gói free** trước khi nạp seed. Nạp qua `psql "$LAB_URL" -f ...` (vẫn cần `psql` ở máy bạn — Bước 1b). Chậm hơn khi làm bài `EXPLAIN` vì có độ trễ mạng.
+Với ① ② ③, đặt `LAB_URL` trỏ tới database thực hành, rồi đi tiếp như bình thường: script reset ở Bước 2 tự dùng `LAB_URL` khi biến này có giá trị.
 
 </details>
 
@@ -93,113 +78,72 @@ Dừng server: `$BIN/pg_ctl -D ./data stop`
 
 ## Bước 1b — Cài `psql` (client)
 
-Mọi lệnh trong giáo trình gõ qua **`psql`** — chương trình dòng lệnh để nói chuyện với server. Server (Bước 1) và client là **hai thứ riêng**: container Docker chạy server, nhưng máy bạn vẫn chưa có `psql`.
+Mọi lệnh trong giáo trình gõ qua **`psql`** — chương trình dòng lệnh để nói chuyện với server. Server và client là **hai thứ riêng**: container chạy server, còn máy bạn có thể chưa có `psql`.
 
-Kiểm tra: `psql --version`. Đã ra số phiên bản → bỏ qua bước này.
+**Cách nhanh nhất — dùng `psql` có sẵn trong container**, không cài gì:
+
+```bash
+docker compose exec postgres psql -X -U lab -d lab
+```
+
+→ **Phải thấy:** dấu nhắc `lab=#`. Gõ `\q` để thoát.
+
+**Muốn `psql` ngay trên máy** (tiện hơn khi chạy file, dùng `\e`, `\copy`): kiểm tra `psql --version`; chưa có thì cài:
 
 | Môi trường | Cài `psql` |
 | --- | --- |
 | **Ubuntu / Debian** | `sudo apt install postgresql-client` |
-| **macOS** | `brew install libpq` rồi `echo 'export PATH="$(brew --prefix libpq)/bin:$PATH"' >> ~/.zshrc` (hoặc `brew link --force libpq`) — `libpq` là gói *keg-only*, không tự vào `PATH` |
+| **macOS** | `brew install libpq` rồi `echo 'export PATH="$(brew --prefix libpq)/bin:$PATH"' >> ~/.zshrc` — `libpq` là gói *keg-only*, không tự vào `PATH` |
 | **Windows** | Khuyên dùng **WSL2**: `wsl --install -d Ubuntu` trong PowerShell (quyền admin), khởi động lại, rồi làm **mọi thứ** trong terminal Ubuntu như dòng đầu bảng. Docker Desktop dùng chung được với WSL2 |
-| **Không cài được gì** | Dùng `psql` có sẵn **bên trong container** (xem dưới) |
 
-> Ubuntu/Debian cài từ kho mặc định có thể ra `psql` **cũ hơn** server 18. Vẫn kết nối được, `psql` chỉ in một dòng cảnh báo. Muốn đúng bản 18: thêm repo `apt.postgresql.org` rồi `sudo apt install postgresql-client-18`.
-
-**Cách thay thế — `psql` trong container Docker** (image `postgres:18` có sẵn `psql`):
+Rồi đặt địa chỉ kết nối một lần (thêm vào `~/.zshrc` hoặc `~/.bashrc` để khỏi gõ lại):
 
 ```bash
-# Vào shell psql tương tác
-docker exec -it ecommerce_postgres_lab psql -U lab -d lab
-
-# Chạy một file SQL từ máy bạn: dùng -i (KHÔNG có -t) và dấu <
-docker exec -i ecommerce_postgres_lab psql -U lab -d lab < seed/01-schema.sql
+export LAB_URL='postgresql://lab:lab@127.0.0.1:5433/lab'
+psql "$LAB_URL" -X -c 'SHOW server_version;'
 ```
 
-Đi theo cách này thì ở mọi chỗ giáo trình viết `psql "$LAB_URL" -f file.sql`, bạn thay bằng `docker exec -i ecommerce_postgres_lab psql -U lab -d lab < file.sql`.
+> `psql` khác major với server (cũ hơn hay mới hơn 18) vẫn kết nối được, chỉ in một dòng cảnh báo. Đa số lệnh dùng bình thường; hiếm khi một lệnh `\d` hiển thị khác.
+
+Từ đây, chỗ nào giáo trình viết `psql "$LAB_URL"`, bạn dùng một trong hai cách: `psql` trên máy, hoặc `docker compose exec postgres psql -X -U lab -d lab`. Bài cần **hai phiên song song** (transaction, lock) thì mở hai cửa sổ terminal, mỗi cửa sổ một phiên.
 
 ---
 
 ## Bước 2 — Nạp dữ liệu
 
-```bash
-cd docs/database/labs
-export LAB_URL='postgresql://lab:lab@localhost:5433/lab'
+Từ thư mục gốc repo, **một lệnh**:
 
-psql "$LAB_URL" -f seed/01-schema.sql
-psql "$LAB_URL" -f seed/02-seed-data.sql      # khoảng 20–60 giây tùy máy
+```bash
+bash docs/database/labs/reset.sh
 ```
 
-> **Đã kiểm chứng:** cả hai file đã được chạy thật trên PostgreSQL 18 — schema sạch, seed mất **khoảng 20–60 giây tùy máy** (máy kiểm chứng: ~20 giây), DB nặng **208 MB**. Nếu bạn gặp lỗi, đó là vấn đề môi trường chứ không phải file.
+Script làm ba việc trong **một transaction**: tạo schema (`01-schema.sql`), sinh dữ liệu (`02-seed-data.sql`), rồi tự chấm (`99-verify.sql`). Lỗi ở bất kỳ đâu → rollback toàn bộ, DB không bao giờ bị "nạp dở". Mặc định nó chạy `psql` trong container; nếu `LAB_URL` đã đặt, nó dùng `psql` trên máy với địa chỉ đó.
 
-Thêm `export LAB_URL=...` vào `~/.zshrc` để khỏi gõ lại mỗi lần.
+→ **Phải thấy:** sau khoảng **20–60 giây**, một bảng 21 dòng toàn ✅ và dòng cuối **`✅ DB sẵn sàng.`**
+
+> ⚠️ Đây là **reset**: script xóa và tạo lại 9 bảng gốc, kèm mọi thứ phụ thuộc vào chúng (`CASCADE` — ví dụ view bạn tự tạo). Lần đầu thì không mất gì. Những lần sau, bài đang làm hãy lưu ra file `.sql` trước. Và chỉ chạy nó trên **database thực hành**, không bao giờ trên DB của dự án.
+
+Bị lỗi? `psql` dừng ở lỗi **đầu tiên** — đọc đúng dòng đó, bỏ qua những dòng sau. Xem thêm [Gặp sự cố](#gặp-sự-cố).
 
 ---
 
 ## Bước 3 — Kiểm tra
 
-**Cách nhanh nhất — một lệnh, tự chấm:**
+Muốn chấm lại bất kỳ lúc nào (không reset):
 
 ```bash
-psql "$LAB_URL" -f seed/99-verify.sql
+docker compose exec -T postgres psql -X -U lab -d lab -f - < docs/database/labs/seed/99-verify.sql
+# hoặc, nếu có psql trên máy:
+psql "$LAB_URL" -X -f docs/database/labs/seed/99-verify.sql
 ```
 
-Mọi dòng phải hiện ✅. Có ❌ → seed chưa chạy đủ, chạy lại bước 2 và đọc thông báo lỗi **đầu tiên**.
+Mọi dòng phải ✅. Có ❌ → script in tên kiểm tra bị lệch và thoát với mã lỗi. Thường gặp nhất: bạn đang dùng DB seed từ **phiên bản cũ** của giáo trình, hoặc đã sửa bảng gốc trong một bài thực hành. Reset là xong.
 
-<details>
-<summary>Hoặc kiểm tra thủ công</summary>
-
-```bash
-psql "$LAB_URL" -c "
-SELECT 'categories' t, count(*) FROM categories
-UNION ALL SELECT 'shops',       count(*) FROM shops
-UNION ALL SELECT 'customers',   count(*) FROM customers
-UNION ALL SELECT 'products',    count(*) FROM products
-UNION ALL SELECT 'skus',        count(*) FROM skus
-UNION ALL SELECT 'inventories', count(*) FROM inventories
-UNION ALL SELECT 'orders',      count(*) FROM orders
-UNION ALL SELECT 'order_items', count(*) FROM order_items
-UNION ALL SELECT 'reviews',     count(*) FROM reviews
-ORDER BY 1;"
-```
-
-Kỳ vọng:
-
-```
-      t      | count
--------------+--------
- categories  |     12
- customers   |  50000
- inventories |  50000
- order_items | 750000
- orders      | 300000
- products    |  20000
- reviews     |  80000
- shops       |    200
- skus        |  50000
-```
-
-Các con số này là **chính xác tuyệt đối** (seed dùng `setseed(0.42)` nên tất định). Lệch dù chỉ một hàng → seed chưa chạy hết; chạy lại bước 2 và **đọc thông báo lỗi đầu tiên**.
-
-Kiểm tra thêm ba con số quan trọng cho bài học về `NULL`:
-
-```bash
-psql "$LAB_URL" -tAc "
-SELECT 'city NULL:      '||count(*) FILTER (WHERE city IS NULL) FROM customers
-UNION ALL SELECT 'sku_id NULL:    '||count(*) FILTER (WHERE sku_id IS NULL) FROM order_items
-UNION ALL SELECT 'SKU chưa bán:   '||count(*) FROM skus s
-          WHERE NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.sku_id = s.id);"
-```
-
-Kỳ vọng: **5000 · 5474 · 10000**. Ba con số này là nguyên liệu cho bẫy `NOT IN` ở [module 03](../1-sql-foundations/03-null-and-three-valued-logic.md#5-cái-bẫy-not-in).
-
-</details>
+Các con số verifier kiểm (và vì sao chúng tồn tại) nằm ở [bảng số tự chấm](./README.md#các-con-số-để-tự-chấm). Ba con số quan trọng nhất cho bài học về `NULL`: **5.000** khách không khai thành phố · **5.474** dòng đơn mất SKU · **10.000** SKU chưa từng bán. Ba con số này là nguyên liệu cho cái bẫy `NOT IN` nổi tiếng ở [module 03](../1-sql-foundations/03-null-and-three-valued-logic.md#5-cái-bẫy-not-in).
 
 ---
 
 ## Bước 4 — Mười lệnh `psql` cần thuộc
-
-Vào shell: `psql "$LAB_URL"`
 
 | Lệnh | Tác dụng |
 | --- | --- |
@@ -208,30 +152,29 @@ Vào shell: `psql "$LAB_URL"`
 | `\d+ orders` | Như trên + kích thước, comment |
 | `\di` | Liệt kê index |
 | `\x` | Bật/tắt hiển thị dọc — cứu tinh khi bảng nhiều cột |
-| `\timing` | Bật đo thời gian mỗi query |
+| `\timing on` | Đo thời gian mỗi query |
 | `\e` | Mở editor để viết query dài |
-| `\i file.sql` | Chạy file |
-| `\copy (SELECT ...) TO 'out.csv' CSV HEADER` | Xuất kết quả |
-| `\?` | Trợ giúp |
+| `\i file.sql` | Chạy file (đường dẫn tính trên **máy đang chạy `psql`**) |
+| `\copy (SELECT ...) TO 'out.csv' CSV HEADER` | Xuất kết quả ra CSV trên máy đang chạy `psql` |
+| `\q` | Thoát |
 
 > `\d <bảng>` là công cụ debug tốt nhất của bạn. Sau **mỗi** lệnh DDL, chạy `\d` lên bảng vừa sửa và **đọc kỹ output** — nó cho thấy PostgreSQL thực sự hiểu ý bạn thế nào, không phải điều bạn nghĩ mình đã viết.
 
+> Dùng `psql` trong container thì "máy đang chạy `psql`" là **container**: `\i` và `\copy` không thấy file trong repo của bạn. Muốn chạy file từ repo, truyền qua stdin như ở Bước 3.
+
 ---
 
-## Bước 5 — Ba cấu hình nên bật ngay
+## Bước 5 — Ba cấu hình nên bật
 
 ```sql
--- Luôn đo thời gian
+-- Luôn đo thời gian (chỉ cho phiên psql hiện tại)
 \timing on
 
--- Thấy query nào chạy > 200ms trong log
+-- Thấy query nào chạy > 200ms trong log (docker compose logs postgres)
 ALTER DATABASE lab SET log_min_duration_statement = 200;
-
--- Thống kê query — công cụ quan trọng nhất ở track Performance
-CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 ```
 
-`pg_stat_statements` cần `shared_preload_libraries` trong `postgresql.conf`. Với Docker:
+Cấu hình thứ ba — **`pg_stat_statements`**, công cụ quan trọng nhất ở track Performance — chưa cần ngay ở track 1. Nó cần nạp thư viện lúc server khởi động: thêm vào service `postgres` trong `docker-compose.yml`
 
 ```yaml
     command: >
@@ -239,11 +182,27 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
                -c pg_stat_statements.track=all
 ```
 
-Chưa cần ngay ở track 1 — nhưng bật sẵn thì khỏi phải quay lại.
+rồi `docker compose up -d --wait postgres` (container được tạo lại, **dữ liệu trong volume vẫn còn**) và chạy `CREATE EXTENSION IF NOT EXISTS pg_stat_statements;` trong database `lab`. Bạn sẽ dùng nó ở bài [Đo workload](../5-performance/02-measuring-workloads.md).
 
 ---
 
 ## Câu SQL đầu tiên
+
+Trong phiên `psql`, **đoán trước** rồi mới chạy:
+
+```sql
+SELECT count(*) AS so_don, count(DISTINCT shop_id) AS so_shop
+FROM orders;
+```
+
+<details>
+<summary>Kết quả</summary>
+
+**300.000** đơn, **200** shop. Câu hỏi ngược để nhớ `DISTINCT`: bỏ chữ đó đi thì cột thứ hai ra bao nhiêu, và vì sao?
+
+</details>
+
+Giờ một câu "thật" hơn — 5 shop doanh thu cao nhất:
 
 ```sql
 SELECT s.name AS shop, count(*) AS so_don, sum(o.total_amount) AS doanh_thu
@@ -255,31 +214,33 @@ ORDER BY doanh_thu DESC
 LIMIT 5;
 ```
 
-Chạy được → môi trường sẵn sàng.
+Chạy được → môi trường sẵn sàng. Chưa hiểu hết câu này? Bình thường — đó chính là nội dung [track 1 · SQL Foundations](../1-sql-foundations/).
 
-Chưa hiểu hết câu này? Bình thường — đó chính là nội dung [track 1 · SQL Foundations](../1-sql-foundations/).
-
-Giờ thử thêm:
+Thử thêm:
 
 ```sql
-EXPLAIN (ANALYZE, BUFFERS) SELECT ...;   -- dán lại câu trên
+EXPLAIN (ANALYZE, BUFFERS) SELECT ...;   -- dán lại câu trên vào chỗ ...
 ```
 
-Chưa cần hiểu output. Nhưng hãy nhìn nó một lần, vì trong 8 tháng tới bạn sẽ đọc nó hàng trăm lần.
+Chưa cần hiểu output. Nhưng hãy nhìn nó một lần, vì trong vài tháng tới bạn sẽ đọc nó hàng trăm lần.
 
 ---
 
 ## Gặp sự cố
 
-| Triệu chứng | Nguyên nhân thường gặp |
+| Triệu chứng | Nguyên nhân thường gặp → cách sửa |
 | --- | --- |
-| `psql: command not found` | Chưa cài client — [Bước 1b](#bước-1b--cài-psql-client) |
-| `connection refused` | Container chưa `healthy` — `docker compose ps` |
-| `port is already allocated` | Cổng 5433 bận — đổi sang 5434 |
-| `password authentication failed` | `LAB_URL` không khớp biến môi trường trong compose |
-| Seed chạy rất chậm (> 5 phút) | Bình thường trên máy yếu; hoặc Docker thiếu RAM |
-| Bảng rỗng sau khi seed | Lỗi ở file trước bị bỏ qua — chạy lại và **đọc từ dòng lỗi đầu tiên** |
+| `permission denied ... docker.sock` | Chưa có quyền docker — xem [hộp cảnh báo ở Bước 1](#bước-1--chạy-postgresql) |
+| `Cannot connect to the Docker daemon` | Docker Desktop / dịch vụ docker chưa chạy |
+| `psql: command not found` | Chưa cài client — [Bước 1b](#bước-1b--cài-psql-client), hoặc dùng `psql` trong container |
+| `connection refused` | Container chưa `healthy` — `docker compose ps`, xem `docker compose logs postgres` |
+| `port is already allocated` | Cổng 5433 bận — đổi số bên trái trong `'127.0.0.1:5433:5432'` (vd 5434) và sửa `LAB_URL` theo |
+| `password authentication failed` | `LAB_URL` sai user/mật khẩu; **hoặc** volume được tạo từ trước với mật khẩu khác — biến `POSTGRES_*` chỉ có tác dụng khi volume còn trống |
+| Verifier có dòng ❌ | Đang dùng DB seed cũ hoặc đã sửa bảng gốc → chạy `reset.sh` |
+| Seed chạy rất chậm (> 5 phút) | Máy yếu, hoặc Docker được cấp quá ít RAM/CPU |
+
+Đọc thêm: [image PostgreSQL chính thức](https://hub.docker.com/_/postgres) · [các lệnh psql](https://www.postgresql.org/docs/18/app-psql.html).
 
 ---
 
-**Tiếp theo:** [Track 1 · SQL Foundations](../1-sql-foundations/). Chưa từng viết SQL thì bắt đầu ở [module 00](../1-sql-foundations/00-sql-basics.md).
+**Tiếp theo:** [Lab 02 · Gian hàng ba phút](./02-mini-sql.md) → [Module 00 · SQL cơ bản](../1-sql-foundations/00-sql-basics.md). Đã viết SQL thạo thì vào thẳng [track 1 · SQL Foundations](../1-sql-foundations/).

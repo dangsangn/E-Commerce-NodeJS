@@ -546,9 +546,16 @@ ROLLBACK;
 
 Giải thích kết quả dòng 2 và liên hệ với cách ORM sinh SQL. Rồi chạy lại **không có** dòng `\set` đầu tiên (gõ `\unset ON_ERROR_ROLLBACK`): `SELECT` cuối ra gì, và vì sao?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Có `ON_ERROR_ROLLBACK`: dòng 2 lỗi `null value ... violates not-null constraint`, `SELECT` ra **2 hàng**: `1 | active`, `3 | active`. Không có nó: từ dòng 2 trở đi mọi lệnh báo `current transaction is aborted`, kể cả `SELECT`.
+
+Để chèn ID 2 và nhận trạng thái mặc định, bỏ cột `status` hoặc truyền `DEFAULT`.
+
+```sql
+INSERT INTO t (id) VALUES (2);
+-- Hoặc INSERT INTO t (id, status) VALUES (2, DEFAULT);
+```
 
 </details>
 
@@ -564,7 +571,7 @@ BEGIN;
 ROLLBACK;
 ```
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 b) Với `SET rating = 4.5 WHERE id <= 5`: rating cũ của shop 1–5 là **4.5 · 4.9 · 3.2 · 4.0 · 4.2**, mới đều là 4.5 (shop 1 "đổi" mà giá trị không đổi — vẫn sinh hàng mới do MVCC). c) Sản phẩm `id = 1` có **4** review, cả 4 đều 1 sao → `DELETE 4`. Sản phẩm `id = 5` ra `DELETE 0` vì 4 review của nó đều 5 sao.
 
@@ -583,22 +590,27 @@ UPDATE inventories SET stock_on_hand = 1, stock_reserved = 0 WHERE sku_id = 1;
 SELECT stock_on_hand - stock_reserved FROM inventories WHERE sku_id = 1;  -- thấy 1
 UPDATE inventories SET stock_reserved = 1 WHERE sku_id = 1;               -- ghi
 
--- Cách ĐÚNG: một câu có điều kiện
-UPDATE inventories SET stock_reserved = stock_reserved + 1
-WHERE sku_id = 1 AND stock_on_hand - stock_reserved >= 1
-RETURNING stock_on_hand - stock_reserved;
 ROLLBACK;
 ```
 
-Chạy câu "cách đúng" **hai lần liên tiếp**. Lần thứ hai trả về gì? `rowCount` bằng bao nhiêu?
+Mở transaction mới, đặt lại tồn kho về 1 và số đã giữ về 0 như lúc chuẩn bị. Viết một câu UPDATE có điều kiện để giữ thêm một đơn vị, chạy **hai lần liên tiếp** rồi rollback. Lần thứ hai trả về gì? `rowCount` bằng bao nhiêu?
 
-<details><summary>Đáp số</summary>
+Rồi mở **hai cửa sổ `psql`** và thử chạy đồng thời cả hai cách. Cách nào bán quá?
+
+<details><summary>Đáp án</summary>
+
+```sql
+UPDATE inventories
+SET stock_reserved = stock_reserved + 1
+WHERE sku_id = 1 AND stock_on_hand - stock_reserved >= 1
+RETURNING stock_on_hand - stock_reserved AS con_lai;
+```
 
 Lần 1 trả về `con_lai = 0`, `UPDATE 1`. Lần 2 trả về **0 hàng**, `UPDATE 0` — `rowCount = 0` là tín hiệu "hết hàng" cho ứng dụng.
 
-</details>
+Với hai transaction READ COMMITTED, cách đọc rồi ghi có thể cho cả hai khách thành công dù chỉ có một lượt giữ. Bản UPDATE có điều kiện kiểm tra lại số lượng sau khi chờ khóa, nên lượt thứ hai cập nhật 0 hàng nếu lượt thứ nhất đã commit.
 
-Rồi mở **hai cửa sổ `psql`** và thử chạy đồng thời cả hai cách. Cách nào bán quá?
+</details>
 
 > Đây là bài chuẩn bị trực tiếp cho [track 4 · Transactions](../4-transactions/).
 
@@ -613,9 +625,32 @@ BEGIN;
 ROLLBACK;
 ```
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Tạo được `UNIQUE (customer_id, product_id)` ngay vì DB thực hành không có cặp trùng. Sau 2 lần UPSERT cho cặp (khách 1, sản phẩm 1) → **1** hàng, rating là giá trị của lần sau. `DO NOTHING ... RETURNING id` cho cùng cặp → **0 hàng** (`INSERT 0 0`).
+
+```sql
+BEGIN;
+ALTER TABLE reviews ADD UNIQUE (customer_id, product_id);
+
+INSERT INTO reviews (id, customer_id, product_id, rating)
+VALUES (80001, 1, 1, 4)
+ON CONFLICT (customer_id, product_id) DO UPDATE SET rating = excluded.rating
+RETURNING id, rating;
+
+INSERT INTO reviews (id, customer_id, product_id, rating)
+VALUES (80002, 1, 1, 5)
+ON CONFLICT (customer_id, product_id) DO UPDATE SET rating = excluded.rating
+RETURNING id, rating;
+
+INSERT INTO reviews (id, customer_id, product_id, rating)
+VALUES (80003, 1, 1, 3)
+ON CONFLICT (customer_id, product_id) DO NOTHING
+RETURNING id;
+
+SELECT id, rating FROM reviews WHERE customer_id = 1 AND product_id = 1;
+ROLLBACK;
+```
 
 </details>
 
@@ -635,9 +670,24 @@ So sánh `EXPLAIN (ANALYZE)` giữa `UPDATE ... FROM` và subquery tương quan 
 
 > Subquery tương quan trong `SET` chạy **một lần cho mỗi đơn**, và mỗi lần quét cả 750.000 dòng `order_items` (chưa có index `order_id`). Đo nó trên `WHERE id <= 100` thôi — 1.000 đơn đã mất cỡ nửa phút.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Máy kiểm chứng: `UPDATE ... FROM` cho 1.000 đơn khoảng **0,5 giây** — gần như toàn bộ là một lần gom nhóm cả `order_items`, nên 100 hay 1.000 đơn cũng tốn cỡ đó. Subquery tương quan khoảng **33 ms mỗi đơn** (`SubPlan` quét `order_items` một lần mỗi đơn): ~3,3 giây cho 100 đơn, ~34 giây cho 1.000 đơn. Kiểm tra sau khi sửa: số đơn có `total_amount <> sum(line_total)` phải là **0**.
+
+```sql
+WITH totals AS (
+    SELECT o.id AS order_id, coalesce(sum(oi.line_total), 0) AS amount
+    FROM orders o LEFT JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.id <= 1000
+    GROUP BY o.id
+)
+UPDATE orders o
+SET total_amount = totals.amount
+FROM totals
+WHERE o.id = totals.order_id;
+```
+
+`totals` có đúng một dòng mỗi đơn cần sửa. Nếu đơn không có dòng hàng, tổng bằng 0. Để so với subquery tương quan, đặt cùng giới hạn `o.id <= 100` và chạy các lệnh `EXPLAIN (ANALYZE)` trong transaction lab có rollback.
 
 </details>
 
@@ -666,6 +716,41 @@ Viết vòng lặp cập nhật 50.000 hàng theo lô 5.000, dùng `FOR UPDATE S
 
 Đo: thời gian tổng, và (nếu mở được hai session) kiểm tra rằng session khác **vẫn đọc/ghi được** bảng đó trong lúc lô đang chạy.
 
+<details><summary>Đáp án</summary>
+
+Ví dụ cập nhật đúng một lần mỗi hàng của bảng tạm. Cột `processed` giúp vòng lặp kết thúc. Chạy khối `DO` ở cấp cao nhất, với autocommit.
+
+```sql
+CREATE TEMP TABLE batch_lab AS
+SELECT id, price, false AS processed FROM skus;
+ALTER TABLE batch_lab ADD PRIMARY KEY (id);
+
+DO $$
+DECLARE
+    changed integer;
+BEGIN
+    LOOP
+        WITH batch AS (
+            SELECT id FROM batch_lab WHERE NOT processed
+            ORDER BY id LIMIT 5000 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE batch_lab t
+        SET price = t.price * 0.99, processed = true
+        FROM batch WHERE t.id = batch.id;
+
+        GET DIAGNOSTICS changed = ROW_COUNT;
+        EXIT WHEN changed = 0;
+        COMMIT;
+    END LOOP;
+END $$;
+
+SELECT count(*) FROM batch_lab WHERE processed;
+```
+
+Bảng tạm chỉ thấy trong session tạo nó. Để thử nhiều session, dùng bảng lab dùng chung. Khi có worker khác giữ khóa, một lô rỗng chỉ cho biết hiện không lấy được hàng, nên kiểm tra các hàng tồn hoặc để scheduler chạy lại.
+
+</details>
+
 ### Bài 7 — Xóa mềm
 
 ```sql
@@ -679,7 +764,7 @@ Viết vòng lặp cập nhật 50.000 hàng theo lô 5.000, dùng `FOR UPDATE S
 
 Bước (e) là bước quan trọng nhất — nó chứng minh partial index hoạt động đúng.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Xóa mềm 100 review có `id <= 100` → còn sống **79.900**. Review `id = 1` là cặp (khách **4**, sản phẩm **2**): sau khi nó bị xóa mềm, `INSERT` lại cặp (4, 2) **thành công**; `INSERT` cặp đó lần nữa → lỗi `duplicate key value violates unique constraint`.
 

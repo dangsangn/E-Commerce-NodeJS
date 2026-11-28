@@ -335,7 +335,7 @@ SELECT id FROM order_demo LIMIT 10;      -- so sánh
 
 Thứ tự có đổi không? **Giải thích bằng MVCC** — gợi ý: `UPDATE` ở PostgreSQL không sửa tại chỗ mà ghi hàng mới ở cuối bảng.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 Lần 1: `1, 2, ..., 10`. Lần 2: `6, 7, ..., 15` — năm hàng vừa sửa đã "chạy" xuống cuối bảng. Dọn: `DROP TABLE order_demo;`
 
@@ -353,7 +353,7 @@ SELECT count(*) FROM orders CROSS JOIN shops;         -- đoán trước khi ch�
 
 Rồi chứng minh `JOIN ... ON` và `CROSS JOIN ... WHERE` cho cùng kết quả, nhưng `EXPLAIN` khác nhau. **Chúng có thực sự khác nhau về kế hoạch không?** (Gợi ý: optimizer có thể nhận ra chúng tương đương.)
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 **60.000.000**. Hai plan **giống hệt nhau**: `Hash Join` với `Hash Cond: (o.shop_id = s.id)` — optimizer chuyển điều kiện ở `WHERE` thành điều kiện ghép, không hề tạo 60 triệu cặp.
 
@@ -368,7 +368,7 @@ Trên DB thực hành, tự tạo ví dụ cho **cả bốn** chỗ lệch ở m
 3. `count(*)` ≠ `count(city)` trên `customers` — chênh đúng bao nhiêu?
 4. `SELECT *` trên JOIN có hai cột cùng tên — cột nào thắng?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 ① Ví dụ: `SELECT city FROM shops` trả 200 hàng mà chỉ có 5 giá trị. ② `SELECT city FROM shops UNION SELECT city FROM shops` ra **5** hàng, `UNION ALL` ra **400**. ③ Chênh đúng **5.000**. ④ Không cột nào "thắng": kết quả có **cả hai** cột `id`, cùng tên — ứng dụng đọc theo tên sẽ chỉ thấy một trong hai, tùy thư viện.
 
@@ -381,7 +381,8 @@ SELECT s.name, count(DISTINCT o.id) AS don, sum(oi.line_total) AS doanh_thu
 FROM shops s
 JOIN orders o     ON o.shop_id = s.id
 JOIN order_items oi ON oi.order_id = o.id
-WHERE o.status = 'delivered' AND o.placed_at >= now() - interval '90 days'
+WHERE o.status = 'delivered'
+  AND o.placed_at >= (SELECT max(placed_at) FROM orders) - interval '90 days'
 GROUP BY s.id, s.name
 HAVING sum(oi.line_total) > 50000000
 ORDER BY doanh_thu DESC
@@ -392,7 +393,7 @@ Query này dùng `GROUP BY`, `HAVING`, `sum` và `count(DISTINCT ...)`. Nếu ch
 
 Chỉ ra **từng phép toán trong tám phép** ở mục 5 xuất hiện chỗ nào. Thành phần nào **không** thuộc tám phép? (Gợi ý: có ít nhất ba — chúng là phần SQL thêm vào ngoài đại số quan hệ gốc.)
 
-<details><summary>Gợi ý tự chấm</summary>
+<details><summary>Đáp án</summary>
 
 Có trong tám phép: selection (`WHERE`), projection (danh sách `SELECT`), join (hai `JOIN ... ON`). Không có: gom nhóm và hàm tổng hợp (`GROUP BY`, `sum`, `count`), lọc nhóm (`HAVING`), sắp xếp (`ORDER BY`), cắt (`LIMIT`); `AS` là rename — phép mà sách sau này mới thêm vào. Không cần chạy query để làm bài này.
 
@@ -403,6 +404,12 @@ Có trong tám phép: selection (`WHERE`), projection (danh sách `SELECT`), joi
 Nếu mô hình quan hệ nói "bảng không có thứ tự", vì sao PostgreSQL vẫn có khái niệm **thứ tự vật lý** trên đĩa, và `CLUSTER` để sắp lại bảng theo index?
 
 Mâu thuẫn không? Trả lời bằng khái niệm **độc lập dữ liệu** ở mục 1.
+
+<details><summary>Đáp án</summary>
+
+Hai khái niệm ở hai tầng. Mô hình quan hệ mô tả ý nghĩa dữ liệu và cho phép truy vấn độc lập với cách bố trí trên đĩa. `CLUSTER` viết lại bảng theo index tại thời điểm chạy để cải thiện tính cục bộ khi đọc. Các lần ghi sau có thể làm thay đổi bố trí đó, và planner có thể chọn cách đọc khác. Dùng `ORDER BY` khi thứ tự đầu ra là một phần yêu cầu.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

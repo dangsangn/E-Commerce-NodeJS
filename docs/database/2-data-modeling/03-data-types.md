@@ -560,6 +560,26 @@ Bốn field bạn phải suy nghĩ thật, không máy móc:
 
 Và một câu hỏi thiết kế: nhiều field đang có `default: ''` (chuỗi rỗng). Ở Postgres bạn nên dùng `DEFAULT ''` hay `NULL`? **Gợi ý:** `''` và `NULL` mang hai nghĩa khác nhau — "có giá trị, là rỗng" vs "không biết". `usr_phone` của người chưa nhập số điện thoại là cái nào? Chọn một và **dùng nhất quán toàn schema** — điều tệ nhất là trộn cả hai, vì lúc đó mọi query phải viết `WHERE phone IS NOT NULL AND phone <> ''`.
 
+<details><summary>Đáp án</summary>
+
+| Field | Kiểu và tính bắt buộc | Lý do |
+| --- | --- | --- |
+| `usr_slug` | `text`, nullable | Có thể chưa chọn đường dẫn công khai. |
+| `usr_name` | `text`, nullable | Có thể chưa cung cấp tên. Kiểm tra độ dài nếu cần. |
+| `usr_email` | `text NOT NULL` | Tạo unique index trên `lower(email)` theo chính sách không phân biệt hoa/thường. |
+| `usr_phone` | `text`, nullable | Có dấu + và có thể chưa khai. |
+| `usr_password` | `text NOT NULL` trong bảng credentials | Lưu chuỗi hash của thư viện xác thực, tách quyền đọc khỏi bảng hồ sơ. |
+| `usr_salt` | Bỏ cột riêng nếu chuỗi hash chứa salt | Migrate hash cũ cùng dữ liệu cần để xác minh, rồi nâng cấp khi đăng nhập. |
+| `usr_avatar`, `usr_avatar_public_id` | Hai cột `text` nullable | Có thể chưa có ảnh, URL và ID lưu trữ có mục đích riêng. |
+| `usr_sex` | `text` nullable với tập hợp theo chính sách | Cho phép giá trị chưa khai và xem xét bảng tra nếu cần quản lý nhãn. |
+| `usr_date_of_birth` | `date`, nullable | Ngày sinh là ngày trên lịch. |
+| `usr_roles` | Bảng nối có hai cột FK bắt buộc | Một người có thể có nhiều vai trò. |
+| `usr_status`, `usr_verified` | `text NOT NULL` với CHECK, `boolean NOT NULL` | Giới hạn miền giá trị nghiệp vụ. Trạng thái xác minh mặc định false. |
+
+Dùng `NULL` cho thuộc tính tùy chọn chưa có giá trị. Model hiện có 13 thuộc tính khai báo, chưa tính timestamps tự sinh.
+
+</details>
+
 ### Bài 2 — Chứng minh float sai, bằng tay
 
 Trong `psql`, tự tìm cách chạy để thấy:
@@ -573,6 +593,20 @@ Trong `psql`, tự tìm cách chạy để thấy:
 ```
 
 Bài (c) là bài quan trọng nhất. Nó cho bạn thấy sai số **cộng dồn** — và 10.000 dòng đơn hàng là con số một shop nhỏ đạt được trong vài tháng. Hãy tự chạy và **nhớ con số bạn thấy**.
+
+<details><summary>Đáp án</summary>
+
+```sql
+SELECT 0.1::float8 + 0.2::float8, 0.1::numeric + 0.2::numeric;
+SELECT sum(0.01::float8) AS float_total,
+       sum(0.01::float8) - 100 AS float_error,
+       sum(0.01::numeric) AS numeric_total
+FROM generate_series(1, 10000);
+```
+
+`numeric` cho đúng 0,3 và 100,00 ở hai phép thử. `float8` xấp xỉ các số thập phân này bằng nhị phân. Ghi lại sai số thực đo vì nó phụ thuộc thứ tự cộng.
+
+</details>
 
 ### Bài 3 — Cái bẫy timezone, tự dựng lại
 
@@ -593,9 +627,21 @@ SELECT * FROM tz_demo;
 
 Trả lời: cột nào đổi giá trị hiển thị, cột nào không? **Và giải thích vì sao đó chính là hành vi đúng của mỗi kiểu.** Nếu bạn giải thích được câu này, bạn sẽ không bao giờ chọn sai kiểu thời gian nữa.
 
+<details><summary>Đáp án</summary>
+
+Sau khi đổi phiên sang UTC, `ts` vẫn hiển thị `2026-01-15 10:00:00`, còn `tstz` hiển thị `2026-01-15 03:00:00+00`. `timestamp` giữ giờ địa phương đã nhập. `timestamptz` biểu diễn một thời điểm, chuyển múi giờ khi hiển thị. Dùng `date` nếu nghiệp vụ chỉ có ngày trên lịch.
+
+</details>
+
 ### Bài 4 — Quyết định enum
 
 Với 8 tập giá trị của dự án (mục 7), tự lập bảng: `tập | cách chọn (A/B/C) | lý do`. Làm **trước** khi so với bảng của tôi. Chỗ bạn chọn khác tôi: viết ra lý do — có thể bạn đúng, vì bạn biết roadmap sản phẩm mà tôi không biết.
+
+<details><summary>Đáp án</summary>
+
+Dùng bảng [Áp cho dự án ở mục 7](#7-enum-ba-cách-làm-chọn-cách-nào) để đối chiếu từng tập. Một đáp án hợp lệ chọn CHECK cho tập nhỏ ít thay đổi, enum khi thứ tự nghiệp vụ là một phần ổn định của kiểu, và bảng tra khi cần nhãn hoặc người vận hành thêm giá trị. Ví dụ, trạng thái cần nhãn và cờ kết thúc phù hợp bảng tra. Loại giảm giá cố định/phần trăm phù hợp CHECK khi logic của ứng dụng cũng phân nhánh theo hai loại đó.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

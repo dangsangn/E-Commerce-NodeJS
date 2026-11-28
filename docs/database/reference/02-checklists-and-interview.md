@@ -348,23 +348,16 @@ Chú ý các lỗi 2, 7, 8 có điểm chung: **chúng không báo lỗi**. Hệ
 
 ## 9. Đi tiếp từ đây
 
-### Kiến thức bộ doc này **chưa** bao gồm
+### Chọn bài theo việc bạn cần làm
 
-Tôi giới hạn bộ doc ở những gì bạn cần cho dự án này. Một số chủ đề dưới đây đã có chỗ trong [ROADMAP](../ROADMAP.md) và đang được lên kế hoạch (📝); số còn lại nằm ngoài phạm vi — tự tìm hiểu khi bạn cần:
+| Việc đang làm | Bài trong giáo trình |
+| --- | --- |
+| Cần phân quyền từng tenant | [Capstone multi-tenant](../2-data-modeling/capstones/03-multi-tenant.md) và [bài kiểm quyền](../6-operations/04-production-drills.md) |
+| Cần chuyển cụm hoặc tập khôi phục | [Backup, logical replication và failover](../6-operations/03-recovery-and-replication.md) |
+| Cần CDC, sharding, tìm kiếm vector hoặc truy vấn địa lý | [Chọn kiến trúc dữ liệu](../8-specialized/02-data-architecture.md) |
+| Cần ôn trước buổi review thiết kế | [24 câu ôn từ trí nhớ](./03-recall-cards.md) |
 
-| Chủ đề | Khi nào cần | Trong bộ doc |
-| --- | --- | --- |
-| **Row-Level Security (RLS)** | Multi-tenant thật, hoặc dùng Supabase/PostgREST | 📝 L4 · Bảo mật |
-| **PL/pgSQL sâu** | Logic nghiệp vụ phức tạp trong DB (thường nên tránh, nhưng đôi khi đúng) | Ngoài phạm vi |
-| **Logical replication** | Sync sang data warehouse, hoặc migrate không downtime giữa hai Postgres | 📝 L4 · Replication, Nâng cấp không downtime |
-| **CDC với Debezium** | Sync Postgres → Elasticsearch/Kafka mà không dual-write | 📝 L5 · Kiến trúc dữ liệu phân tán |
-| **Citus / sharding** | Vượt khả năng một node ghi | 📝 L5 · Scale ghi |
-| **TimescaleDB** | Dữ liệu chuỗi thời gian (metrics, event log) quy mô lớn | 📝 L5 · Extension |
-| **pgvector** | Tìm kiếm semantic, RAG, recommendation bằng embedding | 📝 L5 · Extension |
-| **PostGIS** | Tính khoảng cách giao hàng, tìm shop gần nhất | 📝 L5 · Extension |
-| **`pg_repack`** | Dọn bloat ở production không downtime | Nhắc tới ở [Vận hành và tuning](../6-operations/02-ops-and-tuning.md), chưa có bài riêng |
-
-Trong dự án này, **pgvector** và **PostGIS** là hai cái có khả năng cần nhất: gợi ý sản phẩm tương tự, và tính phí ship theo khoảng cách.
+Xem tài liệu riêng của công cụ khi triển khai connector CDC như Debezium hoặc vận hành extension như `pg_repack`. Các bài trong lộ trình giúp bạn xác định workload, bất biến và cách đo trước khi thử công cụ.
 
 ### Ba nguồn đáng đọc
 

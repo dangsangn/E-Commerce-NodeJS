@@ -3,10 +3,12 @@
 -- ============================================================================
 -- Khoảng 1,3 triệu hàng. Chạy mất ~30–90 giây tùy máy.
 --
--- setseed() làm dữ liệu TẤT ĐỊNH: bạn chạy lại bao nhiêu lần cũng ra y hệt,
--- nên đáp án bài tập của bạn khớp được với đáp án tham chiếu.
+-- PostgreSQL 18, UTC và mốc thời gian cố định cho các đáp số tham chiếu.
+-- setseed() cố định chuỗi random() trong phiên. Các số phụ thuộc thứ tự
+-- gọi random() cũng cần cùng phiên bản và cùng cách chạy seed.
 -- ============================================================================
 
+SET TIME ZONE 'UTC';
 SELECT setseed(0.42);
 
 -- ─── categories: 12 ─────────────────────────────────────────────────────────
@@ -25,7 +27,7 @@ SELECT g,
        'shop-' || g,
        (ARRAY['Hà Nội','TP.HCM','Đà Nẵng','Hải Phòng','Cần Thơ'])[1 + (g % 5)],
        round((3.0 + random() * 2.0)::numeric, 1),
-       now() - (random() * 900)::int * interval '1 day'
+       timestamptz '2025-07-01 12:00:00+00' - (random() * 900)::int * interval '1 day'
 FROM generate_series(1, 200) g;
 
 -- ─── customers: 50.000 ──────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ SELECT g,
        CASE WHEN g % 10 = 0 THEN NULL
             ELSE (ARRAY['Hà Nội','TP.HCM','Đà Nẵng','Hải Phòng','Cần Thơ'])[1 + (g % 5)]
        END,
-       now() - (random() * 730)::int * interval '1 day'
+       timestamptz '2025-07-01 12:00:00+00' - (random() * 730)::int * interval '1 day'
 FROM generate_series(1, 50000) g;
 
 -- ─── products: 20.000 ───────────────────────────────────────────────────────
@@ -51,8 +53,8 @@ SELECT g,
        CASE WHEN g % 20 = 0 THEN 'archived'
             WHEN g % 7  = 0 THEN 'draft'
             ELSE 'published' END,
-       now() - (random() * 700)::int * interval '1 day',
-       CASE WHEN g % 33 = 0 THEN now() - (random() * 100)::int * interval '1 day' END
+       timestamptz '2025-07-01 12:00:00+00' - (random() * 700)::int * interval '1 day',
+       CASE WHEN g % 33 = 0 THEN timestamptz '2025-07-01 12:00:00+00' - (random() * 100)::int * interval '1 day' END
 FROM generate_series(1, 20000) g;
 
 -- ─── skus: 1–4 mỗi sản phẩm (~50.000) ───────────────────────────────────────
@@ -68,10 +70,11 @@ CROSS JOIN LATERAL generate_series(1, 1 + (p.id % 4)) AS v(n);
 
 -- ─── inventories: 1 dòng mỗi SKU ────────────────────────────────────────────
 -- ~8% hết hàng, cố tình
-INSERT INTO inventories (sku_id, stock_on_hand, stock_reserved)
+INSERT INTO inventories (sku_id, stock_on_hand, stock_reserved, updated_at)
 SELECT s.id,
        CASE WHEN s.id % 12 = 0 THEN 0 ELSE (random() * 500)::int END,
-       0
+       0,
+       timestamptz '2025-07-01 12:00:00+00'
 FROM skus s;
 
 UPDATE inventories
@@ -90,10 +93,17 @@ SELECT g,
             WHEN g % 6  = 0 THEN 'shipping'
             ELSE 'delivered' END,
        0,                                          -- cập nhật ở bước dưới
-       now() - (random() * 540)::int * interval '1 day'
+       timestamptz '2025-07-01 12:00:00+00' - (random() * 540)::int * interval '1 day'
 FROM generate_series(1, 300000) g;
 
 -- ─── order_items: 1–4 dòng mỗi đơn (~750.000) ───────────────────────────────
+WITH shop_skus AS MATERIALIZED (
+  SELECT p.shop_id, array_agg(s.id ORDER BY s.id) AS sku_ids
+  FROM skus s
+  JOIN products p ON p.id = s.product_id
+  WHERE s.id <= 40000
+  GROUP BY p.shop_id
+)
 INSERT INTO order_items (id, order_id, sku_id, product_name, unit_price, quantity)
 SELECT row_number() OVER (ORDER BY o.id, i.n),
        o.id,
@@ -102,10 +112,12 @@ SELECT row_number() OVER (ORDER BY o.id, i.n),
        s.price,
        1 + (i.n % 3)
 FROM orders o
+JOIN shop_skus ss ON ss.shop_id = o.shop_id
 CROSS JOIN LATERAL generate_series(1, 1 + (o.id % 4)) AS i(n)
-JOIN skus s ON s.id = 1 + ((o.id * 13 + i.n * 29) % 40000);
--- ⚠️ CỐ Ý dùng 40000 (không phải 50000): để lại ~10.000 SKU CHƯA TỪNG được bán,
---    làm nguyên liệu cho bài tập anti-join (NOT EXISTS / NOT IN / LEFT JOIN IS NULL).
+JOIN skus s ON s.id = ss.sku_ids[1 + ((((o.id - 1) / 200) * 13 + i.n * 29) % cardinality(ss.sku_ids))::int];
+-- Mỗi shop có một danh sách SKU đủ điều kiện. Vị trí đơn trong chu kỳ
+-- 200 đơn giúp đi qua toàn bộ danh sách của shop, kể cả danh sách dài 320 SKU.
+-- 10.000 SKU còn lại dành cho bài anti-join.
 
 -- ⚠️ CỐ Ý: ~0,7% dòng đơn có sku_id = NULL, mô phỏng SKU đã bị xóa cứng.
 --    FK khai ON DELETE SET NULL nên dòng đơn vẫn sống nhờ snapshot product_name/unit_price.
@@ -127,7 +139,7 @@ SELECT g,
        1 + (g % 5),
        CASE WHEN g % 4 = 0 THEN NULL      -- cố tình để NULL
             ELSE 'Đánh giá số ' || g END,
-       now() - (random() * 400)::int * interval '1 day'
+       timestamptz '2025-07-01 12:00:00+00' - (random() * 400)::int * interval '1 day'
 FROM generate_series(1, 80000) g;
 
 -- ─── Bắt buộc: cập nhật statistics cho planner ──────────────────────────────

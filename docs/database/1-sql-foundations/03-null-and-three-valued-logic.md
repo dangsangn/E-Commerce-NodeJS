@@ -626,6 +626,22 @@ SELECT NULLIF(5, 5);                     -- ?
 
 Sai câu nào → quay lại mục 3 đọc lại đúng bảng đó.
 
+<details><summary>Đáp án</summary>
+
+| Biểu thức | Kết quả |
+| --- | --- |
+| `NULL = NULL`, `NULL <> NULL` | `NULL`, `NULL` |
+| `NULL IS NULL` | `TRUE` |
+| `TRUE AND NULL`, `FALSE AND NULL` | `NULL`, `FALSE` |
+| `TRUE OR NULL`, `FALSE OR NULL` | `TRUE`, `NULL` |
+| `NOT NULL` | `NULL` |
+| `NULL IS NOT DISTINCT FROM NULL` | `TRUE` |
+| `5 + NULL`, `NULL * 0`, `'abc' \|\| NULL` | `NULL` cả ba |
+| `COALESCE(NULL, NULL, 'x')` | `x` |
+| `NULLIF(5, 5)` | `NULL` |
+
+</details>
+
 ### Bài 2 — Tự tạo bug NOT IN ⭐⭐
 
 ```sql
@@ -641,11 +657,31 @@ SELECT count(*) FROM skus WHERE id NOT IN (SELECT sku_id FROM order_items);
 SELECT count(*) FROM order_items WHERE sku_id IS NULL;
 ```
 
-Rồi **sửa** câu 1 bằng cách thêm `WHERE sku_id IS NOT NULL` và xác nhận nó khớp với câu 2 và 3. **Đáp án đúng: 10.000.**
+Rồi **sửa** câu 1 bằng cách thêm `WHERE sku_id IS NOT NULL` và xác nhận nó khớp với câu 2 và 3.
 
 Cuối cùng: `EXPLAIN (ANALYZE)` cả ba phiên bản (vẫn với `work_mem = '16MB'`). Cái nào nhanh nhất? **Giải thích vì sao.** Rồi `RESET work_mem;` và chỉ chạy `EXPLAIN` (không `ANALYZE`) câu `NOT IN`: dòng `Filter:` còn chữ `hashed` không? Đó là lý do thứ hai — ngoài NULL — để tránh `NOT IN` với subquery.
 
 > Bài này là bài quan trọng nhất module. Nếu bạn tự tay tạo ra bug này một lần, bạn sẽ không bao giờ mắc lại trong công việc thật.
+
+<details><summary>Đáp án</summary>
+
+`NOT IN` gốc trả **0** vì subquery chứa `NULL`. SKU không có mã khớp vẫn cho `UNKNOWN`, nên `WHERE` loại mất. Ba câu sau đều trả **10.000** trên seed.
+
+```sql
+SELECT count(*) FROM skus s
+WHERE s.id NOT IN (SELECT sku_id FROM order_items WHERE sku_id IS NOT NULL);
+
+SELECT count(*) FROM skus s
+WHERE NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.sku_id = s.id);
+
+SELECT count(*) FROM skus s
+LEFT JOIN order_items oi ON oi.sku_id = s.id
+WHERE oi.id IS NULL;
+```
+
+Kiểm tra `hashed SubPlan` ở `NOT IN` và các node anti-join ở hai bản còn lại. Mức `work_mem`, thống kê và kích thước đầu vào quyết định plan, nên báo cáo thời gian đo ở môi trường của bạn.
+
+</details>
 
 ### Bài 3 — Kiểm chứng NULL trong aggregate
 
@@ -666,7 +702,7 @@ Rồi với `reviews.comment` (~25% NULL), tính:
 
 Câu cuối có phát hiện gì thú vị không?
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
 `a - b` = **5.000** (khách chưa rõ thành phố) · có nhận xét **60.000** · tỷ lệ **75.00%** · điểm trung bình **3.00** ở cả hai nhóm. Phát hiện: việc có viết nhận xét hay không chẳng liên quan gì tới điểm — trên DB thực hành, cả hai đều được sinh độc lập theo một công thức cố định. Dữ liệu thật hiếm khi "sạch" như vậy.
 
@@ -685,6 +721,12 @@ SELECT count(*) FROM customers a JOIN customers b
 
 Câu (b) trả về 0 dù có 5.000 khách hàng cùng `city IS NULL`. **Giải thích sự bất nhất này** và nói rõ ở mỗi chỗ SQL đang dùng ngữ nghĩa nào.
 
+<details><summary>Đáp án</summary>
+
+`GROUP BY` đưa các giá trị thành phố chưa biết vào cùng một nhóm. Điều kiện `ON` chỉ nhận `TRUE` nên `a.city = b.city` không ghép hai giá trị `NULL`. Nếu nghiệp vụ cần coi hai thành phố chưa khai là khớp, dùng `a.city IS NOT DISTINCT FROM b.city`. Với điều kiện `a.id < b.id` giữ nguyên, 5.000 khách chưa khai tạo 12.497.500 cặp.
+
+</details>
+
 ### Bài 5 — Bẫy CHECK
 
 ```sql
@@ -695,6 +737,19 @@ INSERT INTO null_check_demo VALUES (3, NULL);   -- ? ← đoán trước!
 ```
 
 Dòng 3 vào được hay bị chặn? Sửa bảng để chặn cả ba trường hợp sai.
+
+<details><summary>Đáp án</summary>
+
+Dòng 1 vào được. Dòng 2 vi phạm `CHECK`. Dòng 3 vào được vì `NULL > 0` là `UNKNOWN` và `CHECK` chỉ từ chối `FALSE`. Nếu đã chèn các dòng thử, xử lý hàng có giá thiếu trước khi siết ràng buộc. Bảng mới dùng cả hai điều kiện:
+
+```sql
+CREATE TEMP TABLE null_check_fixed (
+    id int,
+    price numeric NOT NULL CHECK (price > 0)
+);
+```
+
+</details>
 
 ### Bài 6 — Sửa một báo cáo sai
 
@@ -711,9 +766,18 @@ GROUP BY c.city;
 2. Sửa lại cho đúng (có **hai** cách hiểu "không phải Hà Nội" — chọn và nói rõ bạn chọn cách nào)
 3. Thêm một hàng tổng hợp cho nhóm "chưa rõ thành phố"
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-① Câu gốc ra 4 thành phố × **60.000** đơn = 240.000 đơn, bỏ sót **30.000** đơn của 5.000 khách có `city IS NULL` (mỗi khách 6 đơn). ② Nếu hiểu "không phải Hà Nội" là "không **biết chắc** là Hà Nội" thì dùng `IS DISTINCT FROM` hoặc thêm `OR c.city IS NULL`: tổng **270.000** đơn. ③ Hàng của nhóm NULL: **30.000** đơn, doanh thu **495.919.149.000**. Gợi ý: `coalesce(c.city, 'Chưa rõ')` ở `SELECT` để hàng đó có nhãn dễ đọc.
+① Câu gốc ra 4 thành phố × **60.000** đơn = 240.000 đơn, bỏ sót **30.000** đơn của 5.000 khách có `city IS NULL` (mỗi khách 6 đơn). ② Nếu hiểu "không phải Hà Nội" là "không **biết chắc** là Hà Nội" thì dùng `IS DISTINCT FROM` hoặc thêm `OR c.city IS NULL`: tổng **270.000** đơn. ③ Hàng của nhóm NULL: **30.000** đơn, tổng giá trị đơn **495.806.040.000**. Gợi ý: `coalesce(c.city, 'Chưa rõ')` ở `SELECT` để hàng đó có nhãn dễ đọc.
+
+```sql
+SELECT coalesce(c.city, 'Chưa rõ') AS city,
+       count(*) AS so_don,
+       sum(o.total_amount) AS doanh_thu
+FROM orders o JOIN customers c ON c.id = o.customer_id
+WHERE c.city IS DISTINCT FROM 'Hà Nội'
+GROUP BY c.city;
+```
 
 </details>
 

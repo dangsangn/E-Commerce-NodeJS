@@ -160,7 +160,7 @@ Number(rows[0].count)    // ✅ an toàn với count (không vượt 2^53)
 ### Bẫy 3 — `timestamptz` thành `Date` của JS, và mất timezone
 
 ```typescript
-rows[0].created_at       // Date object — luôn ở timezone LOCAL của process Node
+rows[0].created_at       // Date object chứa một thời điểm, các getter local dùng timezone của Node
 ```
 
 `Date` của JS không mang timezone. Nếu bạn cần biết "giờ nào ở VN", chuyển ở tầng hiển thị (`Intl.DateTimeFormat` với `timeZone`), hoặc để Postgres làm (`AT TIME ZONE`).
@@ -233,7 +233,7 @@ const dir = direction === 'asc' ? 'ASC' : 'DESC'
 await pool.query(`SELECT * FROM products ORDER BY ${col} ${dir} LIMIT $1`, [limit])
 ```
 
-Dự án đã từng có bug injection trong search filter (xem [doc 17](../../17.%20product-search-filter-injection-fix.md)) — bài học đó áp dụng y nguyên cho SQL, và ở SQL thì hậu quả nặng hơn.
+Dự án đã từng có bug injection trong search filter (xem [Sửa lỗi injection trong bộ lọc tìm kiếm sản phẩm](../../17.%20product-search-filter-injection-fix.md)) — bài học đó áp dụng y nguyên cho SQL, và ở SQL thì hậu quả nặng hơn.
 
 ### Bẫy 7 — `snake_case` ↔ `camelCase`
 
@@ -374,9 +374,13 @@ export type TxClient = PoolClient & { readonly [txBrand]: true }
 export class InventoryRepository {
   // Ghi phải nằm trong transaction → đòi TxClient
   async reserve(tx: TxClient, skuId: string, qty: number): Promise<boolean> {
+    if (!Number.isInteger(qty) || qty < 1 || qty > 2_147_483_647) {
+      throw new RangeError('Số lượng phải là số nguyên dương trong phạm vi PostgreSQL integer')
+    }
     const { rowCount } = await tx.query(
-      `UPDATE inventories SET stock_reserved = stock_reserved + $2
-       WHERE sku_id = $1 AND stock_on_hand - stock_reserved >= $2`,
+      `UPDATE inventories
+       SET stock_reserved = stock_reserved + $2, updated_at = now()
+       WHERE sku_id = $1 AND $2::integer > 0 AND stock_on_hand - stock_reserved >= $2`,
       [skuId, qty],
     )
     return rowCount === 1
@@ -465,7 +469,10 @@ export async function withTransaction<T>(
       await client.query(`SET TRANSACTION ISOLATION LEVEL ${opts.isolationLevel}`)
     }
     const result = await fn(client as TxClient)   // ← chỗ DUY NHẤT tạo ra TxClient
-    await client.query('COMMIT')
+    const commit = await client.query('COMMIT')
+    if (commit.command !== 'COMMIT') {
+      throw new Error('PostgreSQL đã rollback transaction')
+    }
     return result
   } catch (err) {
     try {
@@ -480,10 +487,11 @@ export async function withTransaction<T>(
 }
 ```
 
-Ba chi tiết:
+Các chi tiết:
 
 - `isolationLevel` là literal union, không phải string tự do — vì nó được nội suy vào SQL. Đây là allowlist ở dạng type
 - `release(true)` khi `ROLLBACK` fail: connection có thể đã đứt hoặc còn kẹt trong transaction hỏng. Trả nó về pool nghĩa là request kế tiếp nhận một connection hỏng — một lỗi "ngẫu nhiên" rất khó lần
+- Kiểm command tag để phát hiện trường hợp callback đã nuốt một lỗi SQL và PostgreSQL trả `ROLLBACK` cho lệnh `COMMIT`. Callback vẫn cần ném lại lỗi gốc hoặc dùng savepoint đúng chỗ
 - `client as TxClient` chỉ xuất hiện **một lần** trong cả codebase, ở đây. Nếu bạn thấy `as TxClient` ở chỗ khác khi review, đó là người ta đang lách type
 
 ### Gọi lồng: `withTransaction` trong `withTransaction` không phải transaction lồng
@@ -747,6 +755,12 @@ it('không bán quá tồn kho khi 100 request đồng thời', async () => {
 - [ ] Graceful shutdown: `pool.end()` khi nhận SIGTERM
 - [ ] Health check: `SELECT 1` với timeout ngắn — và **tách** liveness/readiness
 
+<details><summary>Đáp án</summary>
+
+Dùng một Pool cấp tiến trình. `withTransaction` lấy client, BEGIN ở isolation level nằm trong allowlist, chạy callback, COMMIT hoặc ROLLBACK rồi release trong finally. Mọi query trong transaction dùng cùng client. Đặt retry ngoài để mỗi lần dùng transaction mới. Ánh xạ lỗi theo SQLSTATE và tên constraint, chẳng hạn `23505` cho xung đột unique và `40001` cho retry. Readiness dùng query có timeout, còn liveness kiểm tra tiến trình. Khi nhận SIGTERM, ngừng nhận request mới, đợi request đang chạy và đóng pool.
+
+</details>
+
 ### Bài 2 — Migrate feature `rbac` (đợt 1)
 
 Làm đầy đủ theo clean architecture:
@@ -759,6 +773,12 @@ Làm đầy đủ theo clean architecture:
 
 Bước cuối là bước quan trọng nhất và hay bị bỏ: **chứng minh** implementation mới trả cùng kết quả, đừng chỉ tin.
 
+<details><summary>Đáp án</summary>
+
+Dùng cùng một contract test cho bản in-memory và bản Postgres, với fixture role, resource và grants giống nhau. Nạp cùng fixture vào Mongo, quy đổi ID cũ bằng bảng mapping và so tập role/grant đã chuẩn hóa, gồm cả chủ thể không có quyền. Giá trị mặc định, thứ tự nếu public API cam kết và lỗi nghiệp vụ phải khớp. Chỉ bật cờ sau khi các trường hợp chính khớp và có thể quay về implementation cũ.
+
+</details>
+
 ### Bài 3 — Repository `product` với query thật
 
 Cài `ProductPgRepository` với:
@@ -768,6 +788,12 @@ Cài `ProductPgRepository` với:
 - [ ] Map `numeric` → `Decimal`, `snake_case` → `camelCase`
 
 Rồi bật log SQL và **đếm số query** cho mỗi endpoint. Có N+1 không?
+
+<details><summary>Đáp án</summary>
+
+Giữ mọi bộ lọc và cursor trong query tham số hóa. Query list trả một dòng mỗi product bằng EXISTS để lọc theo SKU, và khớp thứ tự với index phân trang. Query slug dùng các aggregate riêng cho các mảng con để tránh fan-out. Repository chuyển chuỗi numeric sang Decimal và ánh xạ tên trường một chỗ. Bật log và so số query khi số sản phẩm tăng từ 1 lên 20. Số query tăng theo số sản phẩm là dấu hiệu N+1.
+
+</details>
 
 ### Bài 4 — Checkout use-case (bài lớn nhất)
 
@@ -787,6 +813,12 @@ Test bắt buộc:
 - [ ] Một SKU hết hàng → **toàn bộ** rollback, các SKU khác hoàn nguyên
 - [ ] Kafka down → đơn vẫn tạo, event nằm trong outbox
 
+<details><summary>Đáp án</summary>
+
+Kiểm tra idempotency key trong phạm vi khách, khóa tồn theo thứ tự SKU và giữ hàng bằng UPDATE có điều kiện. Sau đó ghi reservation, đơn và outbox. Toàn bộ dùng TxClient cùng transaction. Nếu gặp lỗi, rollback transaction. Retry `40001` và `40P01` ở ngoài. Cùng key và payload trả lại đơn đã commit. Cùng key nhưng khác payload thì báo xung đột. Test tải phải kiểm tra cả số đơn, tồn và outbox đã commit. Khi Kafka tắt, sự kiện còn trong outbox để gửi sau.
+
+</details>
+
 ### Bài 5 — So sánh công cụ bằng tay
 
 Viết **cùng một** query (`searchProducts` với filter + phân trang) bằng ba cách: `pg` thuần, Kysely, Prisma.
@@ -798,6 +830,12 @@ So sánh:
 - Query nào bạn **không** viết được mà không dùng raw SQL?
 
 Rồi chọn một và **ghi lý do vào file ADR**. Đây là quyết định bạn nên ghi lại — người sau sẽ hỏi.
+
+<details><summary>Đáp án</summary>
+
+Cố định cùng contract lọc, khóa phụ `id`, thứ tự và kích thước trang trước khi viết ba phiên bản. Mỗi bản phải trả cùng dữ liệu trên fixture có hàng trùng thời điểm. `pg` dùng SQL tham số hóa và cần type mapping chủ động. Kysely kiểm tra tên cột theo kiểu schema khi dùng API builder. Prisma kiểm tra trường model qua client đã sinh. Với raw SQL, kiểm tra type/name vẫn phụ thuộc cách gọi và các công cụ bổ sung. Đánh giá bằng SQL thực sinh, lỗi cố tình, plan và chi phí bảo trì của nhóm.
+
+</details>
 
 ### Bài 6 — Script đối chiếu Mongo vs Postgres
 
@@ -812,6 +850,12 @@ Lệch field:
 ```
 
 Script này là cách duy nhất để **tự tin** rằng migration đúng. Nó cũng là thứ bạn cho người review xem khi đề xuất cutover.
+
+<details><summary>Đáp án</summary>
+
+Đối chiếu theo ID nguồn ổn định. Đọc từng lô có thứ tự từ mỗi DB, chuẩn hóa ngày về cùng độ chính xác và múi giờ, so tiền dưới dạng decimal, và xử lý NULL/lỗ hổng theo quy tắc đã chốt. Báo thiếu ở mỗi phía, khác giá trị và tổng số hàng riêng. Dùng snapshot hoặc cùng mốc cutover để tránh báo sai vì ghi đồng thời. Kiểm thử bằng một sản phẩm thiếu và một chênh lệch giá đã cài sẵn.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

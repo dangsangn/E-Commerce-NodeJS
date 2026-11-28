@@ -9,8 +9,7 @@
 | # | Module | Nội dung cốt lõi | |
 | --- | --- | --- | :---: |
 | 01 | [**Transaction và Concurrency**](./01-transactions-and-concurrency.md) ⭐ | MVCC · isolation · **chống oversell** · deadlock · idempotency · outbox | ✅ |
-| 02 | Lock sâu | 8 mức table lock · row lock · predicate lock · advisory lock | 📝 |
-| 03 | Deadlock trong thực tế | Đọc log · phân tích · thiết kế phòng tránh có hệ thống | 📝 |
+| 02 | [Lock và deadlock](./02-locks-and-deadlocks.md) | 8 mức table lock · row lock · hàng đợi khóa và `lock_timeout` · predicate/advisory lock · đọc log deadlock · tìm root blocker · retry | ✅ |
 
 ## Bài tập quan trọng nhất của cả bộ tài liệu
 
@@ -20,6 +19,6 @@ Mất 15 phút, và nó dạy bạn thứ mà nhiều người chỉ học đư�
 
 ## Xong track này khi
 
-Cài được luồng checkout chịu được **100 request đồng thời** trên 10 sản phẩm tồn kho → **đúng 10 đơn thành công**, không phải 11.
+Cài được luồng checkout cho **100 request mua cùng một SKU còn 10 đơn vị**. Kiểm đúng 10 đơn thành công, tồn khả dụng về 0 và gửi lại một key đã hoàn tất vẫn trả kết quả cũ.
 
 **Tiếp theo:** [Track 7 · module 01 Tích hợp Node.js](../7-application/01-nodejs-integration.md), rồi [Track 5 · Performance](../5-performance/)

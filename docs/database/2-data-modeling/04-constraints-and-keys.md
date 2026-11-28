@@ -767,6 +767,35 @@ Yêu cầu:
 Câu hỏi phải trả lời trong comment của DDL:
 - `roles.name` hiện có `enum: ['user','shop','admin']`. Giữ `CHECK` hay bỏ? **Gợi ý:** nếu giữ, bạn không thể tạo role mới (`moderator`, `shop_staff`) mà không migration. Mục đích của bảng `roles` là gì nếu tập role bị cố định trong schema?
 
+<details><summary>Đáp án</summary>
+
+```sql
+CREATE TABLE resources (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name text NOT NULL CONSTRAINT resources_name_unique UNIQUE,
+    slug text NOT NULL,
+    description text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT resources_name_not_blank CHECK (btrim(name) <> '')
+);
+
+CREATE TABLE roles (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name text NOT NULL CONSTRAINT roles_name_unique UNIQUE,
+    slug text NOT NULL,
+    status text NOT NULL DEFAULT 'pending',
+    description text,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT roles_status_valid CHECK (status IN ('active', 'block', 'pending'))
+);
+```
+
+Giữ miền `status` trong CHECK. Tên role do dữ liệu quản lý, nên thêm role bằng INSERT. `updated_at` cần được đặt khi update bằng ứng dụng hoặc trigger.
+
+</details>
+
 ### Bài 2 — `role_grants` (tách mảng nhúng đầu tiên)
 
 Tách [`rol_grants[]`](../../../src/features/rbac/models/role.model.ts#L37-L43) thành bảng.
@@ -779,6 +808,27 @@ Yêu cầu:
 
 Câu hỏi nâng cao: `actions` có định dạng `<verb>:<scope>` với verb ∈ {create,read,update,delete} và scope ∈ {any,own}. Có nên `CHECK` định dạng này? Lợi và hại?
 
+<details><summary>Đáp án</summary>
+
+```sql
+CREATE TABLE role_grants (
+    role_id bigint REFERENCES roles(id) ON DELETE CASCADE,
+    resource_id bigint REFERENCES resources(id) ON DELETE RESTRICT,
+    actions text[] NOT NULL,
+    attributes text NOT NULL DEFAULT '*',
+    PRIMARY KEY (role_id, resource_id),
+    CHECK (cardinality(actions) > 0 AND
+           array_position(actions, NULL) IS NULL AND
+           actions <@ ARRAY['create:any', 'create:own', 'read:any', 'read:own',
+                            'update:any', 'update:own', 'delete:any', 'delete:own'])
+);
+CREATE INDEX role_grants_resource_idx ON role_grants(resource_id);
+```
+
+Mảng phù hợp nếu tập nhỏ, không cần FK trên từng phần tử và thường đọc cả grant. CHECK kiểm soát miền và ngăn phần tử NULL. Nếu cần tra quyền theo metadata, hoặc mỗi quyền có vòng đời riêng, tách `role_grant_actions` với khóa gồm role, resource và action.
+
+</details>
+
 ### Bài 3 — `api_keys` (quyết định array vs bảng nối)
 
 Nguồn: [`apiKey/models/index.ts`](../../../src/features/apiKey/models/index.ts)
@@ -788,6 +838,12 @@ Chú ý: `key` là **secret**. Hai câu hỏi thiết kế:
 2. `permissions: ['0000','1111','2222']` — những chuỗi này nghĩa là gì? **Gợi ý:** magic string không tự giải thích là mùi code. Migration là dịp tốt để đổi thành tên có nghĩa
 
 Thêm: `expires_at`, `last_used_at`, `revoked_at` — bạn tự quyết định có cần không, và giải thích.
+
+<details><summary>Đáp án</summary>
+
+Sinh secret có đủ entropy và chỉ hiển thị lúc tạo. Lưu ID/prefix công khai để tra và digest hoặc HMAC của secret để xác minh. Đổi mã quyền thành tên như `product:read`. Dùng bảng nối nếu quyền dùng chung hoặc có metadata và FK. `expires_at` giới hạn tuổi thọ, `revoked_at` thu hồi tức thời, `last_used_at` hỗ trợ audit. Nếu lưu lượt dùng gần nhất, cập nhật có giới hạn để tránh ghi vào cùng một hàng mỗi request.
+
+</details>
 
 ### Bài 4 — `carts` và `cart_items` (bài đầu tiên có suy nghĩ thật)
 
@@ -804,6 +860,34 @@ Ba câu hỏi phải trả lời:
 1. `cart_items.sku_id` nên `ON DELETE` gì? Suy nghĩ: shop xóa SKU khi user đang có nó trong giỏ — hành vi nào tốt cho user, hành vi nào tốt cho tính đúng đắn dữ liệu?
 2. Bạn vừa bỏ field `price` khỏi `cart_items`. Nhưng nếu giá đổi giữa lúc user thêm vào giỏ và lúc checkout thì hiện gì? **Gợi ý:** đây là quyết định UX, không phải quyết định DB. Nhưng có một field bạn *có thể* thêm để phát hiện được sự thay đổi đó
 3. `cart_count_product` là dữ liệu dẫn xuất. Giữ hay bỏ? Nếu giữ thì làm sao đảm bảo nó không lệch?
+
+<details><summary>Đáp án</summary>
+
+```sql
+CREATE TABLE carts (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id bigint NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    state text NOT NULL DEFAULT 'active'
+        CHECK (state IN ('active', 'pending', 'completed', 'failed')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX carts_user_idx ON carts(user_id);
+CREATE UNIQUE INDEX carts_one_active_per_user ON carts(user_id)
+WHERE state = 'active';
+
+CREATE TABLE cart_items (
+    cart_id bigint REFERENCES carts(id) ON DELETE CASCADE,
+    sku_id bigint REFERENCES skus(id) ON DELETE RESTRICT,
+    quantity integer NOT NULL CHECK (quantity > 0),
+    PRIMARY KEY (cart_id, sku_id)
+);
+CREATE INDEX cart_items_sku_idx ON cart_items(sku_id);
+```
+
+Index giới hạn **tối đa một** giỏ active. Nếu nghiệp vụ yêu cầu đúng một tại mọi lúc, phải có quy tắc tạo/chuyển giỏ trong transaction. RESTRICT hợp với việc ngừng bán bằng xóa mềm để báo lý do cho khách. Có thể lưu `price_seen` để cảnh báo đổi giá và định giá lại ở checkout. Đếm số dòng bằng `count(*)` khi đọc trước khi cân nhắc cache.
+
+</details>
 
 ### Bài 5 — Phá schema của bạn (⭐ bài quan trọng nhất doc này)
 
@@ -835,6 +919,12 @@ Sau đó **soft delete** user ở ca 2 và thử insert lại email đó. Nó ph
 
 File này giữ lại. Nó là bộ test schema của bạn, và bạn sẽ chạy lại nó mỗi lần đổi schema.
 
+<details><summary>Đáp án</summary>
+
+Dùng các ca 1–12 làm kết quả mong đợi. Đặt mỗi ca trong fixture riêng hoặc dùng SAVEPOINT và `ROLLBACK TO SAVEPOINT` sau lỗi để chạy được ca tiếp theo. Kiểm tra SQLSTATE `23502` cho NOT NULL, `23503` cho FK, `23505` cho unique và `23514` cho CHECK. Ca 4 và 8 phải thành công. Với ca 8, kiểm tra thêm các dòng `user_roles` của user đã biến mất. Ca 2 thành công sau xóa mềm chỉ khi index duy nhất giới hạn các hàng đang hoạt động. Ví dụ dùng `CREATE UNIQUE INDEX users_email_active_uniq ON users (lower(email)) WHERE deleted_at IS NULL;`.
+
+</details>
+
 ### Tiêu chí tự đánh giá
 
 - [ ] Giải thích được vì sao `CHECK (price > 0)` **không** chặn `price = NULL`
@@ -847,4 +937,4 @@ File này giữ lại. Nó là bộ test schema của bạn, và bạn sẽ ch�
 
 ---
 
-**Tiếp theo:** [05 — Workshop thiết kế schema cho dự án](05-schema-design-workshop.md) — bài tập lớn nhất: 20 bảng còn lại, gồm cả những quyết định thật sự khó.
+**Tiếp theo:** [Chuẩn hóa, anti-pattern và lịch sử](06-normalization-and-history.md) — vì sao một sự thật chỉ nên nằm một chỗ, những thiết kế "trông linh hoạt" mà hỏng, và cách lưu giá theo thời gian. Rồi tới [Workshop thiết kế schema cho dự án](05-schema-design-workshop.md) — bài tập lớn nhất: 20 bảng còn lại, gồm cả những quyết định thật sự khó.

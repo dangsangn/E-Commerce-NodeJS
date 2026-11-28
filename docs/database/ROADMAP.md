@@ -106,7 +106,7 @@ Thư mục đánh số theo **chủ đề**, cấp độ đánh số theo **th�
 | L2 | Bên trong engine | `3-engine-internals/` |
 | L3 | Đồng thời, ứng dụng, hiệu năng | `4-transactions/` → `7-application/01` → `5-performance/` |
 | L4 | Vận hành production | `6-operations/` |
-| L5 | Chuyên sâu | `8-specialized/` · `7-application/02–03` |
+| L5 | Chuyên sâu | `8-specialized/` · `7-application/02` |
 
 ### Vì sao thứ tự này, không phải thứ tự khác
 
@@ -151,7 +151,7 @@ Ba nguyên tắc chi phối thứ tự:
 
 ### Bỏ qua được L2 nếu:
 
-12. Mô tả được cấu trúc một **page 8KB** của PostgreSQL *(module Storage còn 📝 — tạm thời phần `ctid`, fillfactor, page pruning và visibility map trong [MVCC](./3-engine-internals/01-mvcc.md) là đủ để trả lời)*
+12. Mô tả được cấu trúc một **page 8KB** của PostgreSQL (xem [Storage, index và WAL](./3-engine-internals/04-storage-index-wal.md))
 13. Giải thích được vì sao `UPDATE` sinh ra **hàng chết**, và nó liên quan gì tới `VACUUM`
 14. Nói được planner dùng gì để **ước lượng số hàng**, và chuyện gì xảy ra khi ước lượng sai
 15. Phân biệt được Nested Loop / Hash Join / Merge Join và biết khi nào planner chọn cái nào
@@ -170,7 +170,7 @@ Ba nguyên tắc chi phối thứ tự:
 
 ## 4. Chi tiết từng cấp độ
 
-Ký hiệu: ✅ đã có tài liệu · 📝 sẽ viết tiếp
+Ký hiệu: ✅ đã có tài liệu, kèm lab và bài tập có đáp số tự chấm.
 
 ### 🟢 L0 — Ngôn ngữ SQL (~7 tuần)
 
@@ -205,9 +205,7 @@ Ký hiệu: ✅ đã có tài liệu · 📝 sẽ viết tiếp
 | 3 | [Kiểu dữ liệu](./2-data-modeling/03-data-types.md) | ✅ |
 | 4 | [Khóa và ràng buộc](./2-data-modeling/04-constraints-and-keys.md) | ✅ |
 | 5 | [Workshop thiết kế schema](./2-data-modeling/05-schema-design-workshop.md) | ✅ |
-| 6 | Chuẩn hóa 1NF→BCNF một cách hình thức | 📝 |
-| 7 | Anti-pattern thiết kế (EAV, polymorphic FK, god table) | 📝 |
-| 8 | Mô hình hóa thời gian: temporal table, slowly changing dimension | 📝 |
+| 6 | [Chuẩn hóa, anti-pattern và lịch sử](./2-data-modeling/06-normalization-and-history.md) | ✅ |
 | ★ | [**Capstone thiết kế** — đặt phòng · sổ cái kép · SaaS multi-tenant · news feed](./2-data-modeling/capstones/) | ✅ |
 
 **Lên cấp khi:** thiết kế được schema cho một nghiệp vụ mới hoàn toàn, có ADR ghi lại đánh đổi — cụ thể: đạt **≥ 14/20** rubric ở ít nhất một [capstone](./2-data-modeling/capstones/).
@@ -218,17 +216,14 @@ Ký hiệu: ✅ đã có tài liệu · 📝 sẽ viết tiếp
 
 **Mục tiêu:** nhìn query → dự đoán được nó chạy thế nào, **trước khi** chạy.
 
-Ba module đầu là **lõi bắt buộc**: chúng đủ để đọc hiểu mọi `EXPLAIN` và mở khóa L3. Bốn module sau là phần đào sâu.
+Ba module đầu là **lõi bắt buộc**: chúng đủ để đọc hiểu mọi `EXPLAIN` và mở khóa L3. Module 04 là phần đào sâu — không chặn đường sang L3, nhưng hãy quay lại nó trước L4, vì không hiểu WAL thì không hiểu được backup và replication.
 
 | # | Module | Trạng thái |
 | --- | --- | --- |
 | 1 | [**MVCC**: phiên bản hàng, xmin/xmax, snapshot, VACUUM, wraparound](./3-engine-internals/01-mvcc.md) | ✅ ⭐ |
 | 2 | [**Planner và statistics**: cost model, ước lượng số hàng, vì sao chọn sai](./3-engine-internals/02-planner-and-statistics.md) | ✅ ⭐ |
 | 3 | [**Thuật toán JOIN**: nested loop / hash / merge, khi nào chọn cái nào](./3-engine-internals/03-join-algorithms.md) | ✅ ⭐ |
-| 4 | Storage: page 8KB, tuple header, TOAST, fillfactor | 📝 |
-| 5 | B-tree internals: cấu trúc, page split, deduplication | 📝 |
-| 6 | GIN / GiST / BRIN / Hash — cơ chế bên trong | 📝 |
-| 7 | WAL: cơ chế ghi, checkpoint, full page write | 📝 |
+| 4 | [Storage, index và WAL](./3-engine-internals/04-storage-index-wal.md) | ✅ |
 
 **Lên cấp khi:** đọc một `EXPLAIN (ANALYZE, BUFFERS)` 30 dòng và giải thích được **từng** node, kể cả vì sao planner chọn node đó.
 
@@ -243,14 +238,10 @@ Học theo đúng thứ tự trong bảng: **đúng trước** (transaction), **
 | # | Module | Trạng thái |
 | --- | --- | --- |
 | 1 | [Transaction và concurrency](./4-transactions/01-transactions-and-concurrency.md) | ✅ ⭐ |
-| 2 | Lock sâu: 8 mức table lock, row lock, predicate lock | 📝 |
-| 3 | Deadlock: phát hiện, phân tích log, thiết kế phòng tránh | 📝 |
-| 4 | [Tích hợp Node.js: pool, tham số hóa, truyền transaction qua các tầng](./7-application/01-nodejs-integration.md) | ✅ |
-| 5 | [Index và EXPLAIN — áp dụng vào query thật](./5-performance/01-indexing-and-explain.md) | ✅ ⭐ |
-| 6 | Phương pháp tuning: USE, RED, đo trước khi sửa | 📝 |
-| 7 | Chống mẫu hiệu năng: N+1, SELECT *, OFFSET sâu, hàm bọc cột | 📝 |
-| 8 | Benchmark đúng cách: pgbench, dữ liệu thật, đọc kết quả | 📝 |
-| 9 | Connection pooling sâu: PgBouncer, chế độ, cạm bẫy | 📝 |
+| 2 | [Lock và deadlock qua ba phiên](./4-transactions/02-locks-and-deadlocks.md) | ✅ |
+| 3 | [Tích hợp Node.js: pool, tham số hóa, truyền transaction qua các tầng](./7-application/01-nodejs-integration.md) | ✅ |
+| 4 | [Index và EXPLAIN — áp dụng vào query thật](./5-performance/01-indexing-and-explain.md) | ✅ ⭐ |
+| 5 | [Đo workload: tuning, anti-pattern, pgbench và PgBouncer](./5-performance/02-measuring-workloads.md) | ✅ |
 
 **Lên cấp khi:** nhận một hệ thống chậm lạ và tìm ra nguyên nhân gốc **bằng phương pháp**, không đoán.
 
@@ -264,12 +255,8 @@ Học theo đúng thứ tự trong bảng: **đúng trước** (transaction), **
 | --- | --- | --- |
 | 1 | [DDL và migration an toàn](./6-operations/01-ddl-and-migrations.md) | ✅ |
 | 2 | [Vận hành và tuning](./6-operations/02-ops-and-tuning.md) | ✅ |
-| 3 | Backup & PITR: diễn tập khôi phục thật, đo RTO/RPO | 📝 |
-| 4 | Replication: streaming, logical, failover, split-brain | 📝 |
-| 5 | Monitoring: chỉ số nào quan trọng, ngưỡng cảnh báo | 📝 |
-| 6 | Nâng cấp version không downtime | 📝 |
-| 7 | Bảo mật: RLS, mã hóa, audit, nguyên tắc quyền tối thiểu | 📝 |
-| 8 | Điều tra sự cố: quy trình, công cụ, viết postmortem | 📝 |
+| 3 | [Backup, PITR và replication](./6-operations/03-recovery-and-replication.md) | ✅ |
+| 4 | [Bốn bài trực ca: monitoring, nâng cấp, bảo mật, postmortem](./6-operations/04-production-drills.md) | ✅ |
 
 **Lên cấp khi:** tự khôi phục được database về **một thời điểm cụ thể trong quá khứ** và biết chính xác RTO/RPO của mình.
 
@@ -282,14 +269,8 @@ Học theo đúng thứ tự trong bảng: **đúng trước** (transaction), **
 | # | Module | Trạng thái |
 | --- | --- | --- |
 | 1 | [JSONB và full-text search](./8-specialized/01-jsonb-and-fulltext.md) | ✅ |
-| 2 | ORM sâu: lợi và hại *(track 7)* | 📝 |
-| 3 | Kiến trúc tầng dữ liệu: repository, unit of work, CQRS *(track 7)* | 📝 |
-| 4 | Partitioning: chiến lược, pruning, bảo trì | 📝 |
-| 5 | Scale ghi: sharding, Citus, đánh đổi | 📝 |
-| 6 | OLTP vs OLAP: star schema, data warehouse, ETL/ELT | 📝 |
-| 7 | Extension: PostGIS, pgvector, TimescaleDB | 📝 |
-| 8 | Chọn database: khi nào **không** dùng quan hệ | 📝 |
-| 9 | Kiến trúc dữ liệu phân tán: CAP, saga, event sourcing, CDC | 📝 |
+| 2 | [Kiến trúc tầng dữ liệu: ORM, repository, unit of work và CQRS](./7-application/02-data-access-architecture.md) | ✅ |
+| 3 | [Chọn kiến trúc: partitioning, sharding, OLAP, extension và phân tán](./8-specialized/02-data-architecture.md) | ✅ |
 
 **Không có "lên cấp".** Đây là nơi bạn ở lại và đào sâu theo nhu cầu công việc.
 
@@ -334,6 +315,8 @@ Sau mỗi module, **giải thích khái niệm đó thành tiếng** như đang 
 Chỗ bạn ấp úng chính là chỗ bạn tưởng mình hiểu mà chưa hiểu. Không có cách nào phát hiện điều đó nhanh hơn.
 
 ### ④ Ôn ngắt quãng
+
+Dùng [24 câu ôn từ trí nhớ](./reference/03-recall-cards.md) để kiểm lại sau mỗi cấp.
 
 Kiến thức database bị quên rất nhanh vì bạn không dùng tất cả mỗi ngày. Lịch ôn:
 
@@ -437,14 +420,14 @@ Với mọi quyết định trong schema, trả lời được đánh đổi **v
 Mô tả được **quy trình** chẩn đoán, không phải danh sách mẹo.
 → Đo năng lực **chẩn đoán**.
 
-> Khi bạn trả lời được cả ba câu một cách tự nhiên, không cần chuẩn bị — bạn đã là expert, bất kể đã học bao lâu.
+> Khi bạn trả lời được cả ba câu một cách tự nhiên, không cần chuẩn bị — và có bằng chứng đi kèm: một thiết kế đã qua review, một phép đo lặp lại được, một lần diễn tập khôi phục thật — thì bạn đã là expert, bất kể đã học bao lâu.
 
 ---
 
 ## Bắt đầu
 
 1. Dựng [môi trường thực hành](./labs/) — 30 phút
-2. Chưa từng viết SQL → vào [Module 00](./1-sql-foundations/00-sql-basics.md). Đã biết SQL → làm [bài kiểm tra đầu vào](#3-kiểm-tra-đầu-vào--bạn-nên-bắt-đầu-từ-đâu) (10 phút)
+2. Chưa từng viết SQL → chơi [Gian hàng ba phút](./labs/02-mini-sql.md) rồi vào [Module 00](./1-sql-foundations/00-sql-basics.md). Đã biết SQL → làm [bài kiểm tra đầu vào](#3-kiểm-tra-đầu-vào--bạn-nên-bắt-đầu-từ-đâu) (10 phút)
 3. Vào cấp độ phù hợp và bắt đầu
 
 Chúc bạn đi được xa. Tám tháng nghe dài, nhưng nó sẽ trôi qua dù bạn có học hay không — khác biệt chỉ là cuối chặng bạn đang ở đâu.

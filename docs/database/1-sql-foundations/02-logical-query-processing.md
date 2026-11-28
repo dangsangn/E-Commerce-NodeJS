@@ -327,7 +327,7 @@ EXPLAIN (ANALYZE) SELECT shop_id, count(*) FROM orders
   GROUP BY shop_id, status HAVING status = 'delivered';
 ```
 
-→ **Phải thấy:** hai plan **giống hệt nhau**. Cả hai đều có dòng `Filter: (status = 'delivered'::text)` nằm ngay ở node quét bảng (`Parallel Seq Scan on orders`), cùng `Rows Removed by Filter`, thời gian chênh nhau trong sai số đo. · **Ý nghĩa:** optimizer nhận ra điều kiện ở `HAVING` **không chứa hàm tổng hợp**, nên tự chuyển nó xuống `WHERE`. Thứ tự logic là *định nghĩa kết quả*; thứ tự thực thi là việc của optimizer, miễn kết quả không đổi (mục 5).
+→ **Cần kiểm tra:** với quét tuần tự, cả hai plan có dòng `Filter: (status = 'delivered'::text)` ở node quét bảng. Optimizer có thể đẩy điều kiện của B xuống vì nó chỉ phụ thuộc vào khóa nhóm `status`. Các bước phía trên node quét có thể khác nhau. Xem cách so sánh ở [bài 3](#bài-3--khi-nào-optimizer-không-cứu-được-having).
 
 Vậy vì sao vẫn nên đặt ở `WHERE`?
 
@@ -485,7 +485,7 @@ Viết theo thứ tự xử lý, rồi sắp lại theo cú pháp:
 
 ### Bài 1 — Đoán trước khi chạy ⭐
 
-Với **mỗi** câu dưới đây, viết ra: **chạy được hay lỗi**, và nếu lỗi thì **vì bước nào chạy trước bước nào**. Chỉ sau khi viết xong mới chạy.
+Với **mỗi** câu dưới đây, đoán **chạy được hay lỗi**. Giải thích theo thứ tự xử lý logic, rồi mở phần đáp án để đối chiếu.
 
 ```sql
 -- a
@@ -508,16 +508,66 @@ SELECT shop_id, rank() OVER (ORDER BY count(*) DESC) FROM orders GROUP BY shop_i
 SELECT * FROM orders WHERE row_number() OVER (ORDER BY id) <= 5;
 ```
 
-Câu **h** là câu thú vị nhất — nó **chạy được**. Giải thích bằng thứ tự bước tại sao window function lại dùng được `count(*)` bên trong. (`rank() OVER` và `row_number() OVER` ở câu h, i là window function — chưa cần biết chúng tính gì, chỉ cần biết chúng chạy ở bước ⑥.)
+Ở câu **h**, hãy giải thích vì sao `rank() OVER (...)` có thể dùng `count(*)` để xếp hạng.
 
 **Chấm điểm:** đúng 7/9 → bạn đã nắm mental model. Dưới 5 → đọc lại mục 3.
 
-<details><summary>Đáp số</summary>
+<details><summary>Đáp án</summary>
 
-- **Chạy được:** a · c · e · f · h
-- **Lỗi:** b (`column "so_don" does not exist` — alias ở `HAVING`) · d (`column "sale" does not exist`) · g (`for SELECT DISTINCT, ORDER BY expressions must appear in select list`) · i (`window functions are not allowed in WHERE`)
+**a. Chạy được.** Bước ④ gom theo `shop_id` và tính `count(*)`. Bước ⑦ đặt tên kết quả đếm là `so_don`. Bước ⑨ dùng alias đó để xếp số đơn giảm dần.
 
-Gợi ý cho câu b: nếu bạn đoán "chạy được" vì `GROUP BY` nhận alias, xem lại chú thích ² ở bảng tóm tắt mục 3 — ngoại lệ đó không áp dụng cho `HAVING`.
+**b. Lỗi.** `column "so_don" does not exist`. Bước ⑤ xét `HAVING` trước khi bước ⑦ đặt alias `so_don`.
+
+Gợi ý viết đúng
+
+```sql
+SELECT shop_id, count(*) AS so_don
+FROM orders
+GROUP BY shop_id
+HAVING count(*) > 100;
+```
+
+**c. Chạy được.** Bước ④ tính `count(*)` cho từng shop, rồi bước ⑤ giữ các nhóm có số đơn lớn hơn 100.
+
+**d. Lỗi.** `column "sale" does not exist`. Bước ③ lọc theo `WHERE` trước khi bước ⑦ đặt alias `sale`.
+
+Gợi ý viết đúng
+
+```sql
+SELECT id, price, price * 0.9 AS sale
+FROM skus
+WHERE price * 0.9 < 50000;
+```
+
+**e. Chạy được.** Ở bước ⑨, PostgreSQL có thể tính khóa sắp xếp từ biểu thức `price * 0.9` trên cột nguồn `price`. Query này không có `DISTINCT`.
+
+**f. Chạy được.** Bước ⑧ giữ một dòng cho mỗi `shop_id`. Bước ⑨ sắp xếp theo chính cột đó.
+
+**g. Lỗi.** `for SELECT DISTINCT, ORDER BY expressions must appear in select list`. Mỗi shop có thể có nhiều giá trị `total_amount`. Bản sửa giữ một dòng mỗi shop và xếp theo giá trị đơn lớn nhất của shop, từ thấp đến cao.
+
+Gợi ý viết đúng
+
+```sql
+SELECT shop_id
+FROM orders
+GROUP BY shop_id
+ORDER BY max(total_amount), shop_id;
+```
+
+**h. Chạy được.** Bước ④ trả một nhóm và một `count(*)` cho mỗi shop. Bước ⑥ dùng các số đếm đã tính để xếp hạng các nhóm. Các shop bằng số đơn nhận cùng hạng và `rank()` có thể nhảy hạng. Muốn bảo đảm thứ tự hiển thị, thêm `ORDER BY` ở ngoài `OVER (...)`.
+
+**i. Lỗi.** `window functions are not allowed in WHERE`. Bước ③ lọc hàng trước bước ⑥ tính `row_number()`. Bản dưới đây lấy năm đơn có `id` nhỏ nhất.
+
+Gợi ý viết đúng
+
+```sql
+SELECT *
+FROM orders
+ORDER BY id
+LIMIT 5;
+```
+
+[Tài liệu PostgreSQL 18 về SELECT](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST)
 
 </details>
 
@@ -525,9 +575,100 @@ Gợi ý cho câu b: nếu bạn đoán "chạy được" vì `GROUP BY` nhận 
 
 Mỗi câu lỗi ở bài 1, viết lại cho chạy được bằng CTE. Rồi `EXPLAIN` cả hai phiên bản (nếu có bản chạy được khác) và so sánh.
 
+<details><summary>Lời giải chi tiết</summary>
+
+**b — Giữ các shop có hơn 100 đơn**
+
+```sql
+WITH shop_counts AS (
+    SELECT shop_id, count(*) AS so_don
+    FROM orders
+    GROUP BY shop_id
+)
+SELECT shop_id, so_don
+FROM shop_counts
+WHERE so_don > 100;
+
+SELECT shop_id, count(*) AS so_don
+FROM orders
+GROUP BY shop_id
+HAVING count(*) > 100;
+```
+
+**d — Giữ các SKU có giá giảm dưới 50.000**
+
+```sql
+WITH sku_prices AS (
+    SELECT id, price, price * 0.9 AS sale
+    FROM skus
+)
+SELECT id, price, sale
+FROM sku_prices
+WHERE sale < 50000;
+
+SELECT id, price, price * 0.9 AS sale
+FROM skus
+WHERE price * 0.9 < 50000;
+```
+
+**g — Giữ một dòng mỗi shop và xếp theo giá trị đơn lớn nhất, từ thấp đến cao**
+
+Câu g chưa xác định cách chọn `total_amount` đại diện cho từng shop. Lời giải này chọn `max(total_amount)` và dùng `shop_id` để phân thứ tự khi hai shop có cùng giá trị lớn nhất.
+
+```sql
+WITH shop_order_maxima AS (
+    SELECT shop_id, max(total_amount) AS max_amount
+    FROM orders
+    GROUP BY shop_id
+)
+SELECT shop_id
+FROM shop_order_maxima
+ORDER BY max_amount, shop_id;
+
+SELECT shop_id
+FROM orders
+GROUP BY shop_id
+ORDER BY max(total_amount), shop_id;
+```
+
+**i — Lấy năm đơn có `id` nhỏ nhất**
+
+```sql
+WITH numbered_orders AS (
+    SELECT o.*, row_number() OVER (ORDER BY o.id) AS rn
+    FROM orders o
+)
+SELECT id, order_number, customer_id, shop_id, status, total_amount, placed_at
+FROM numbered_orders
+WHERE rn <= 5
+ORDER BY id;
+
+SELECT *
+FROM orders
+ORDER BY id
+LIMIT 5;
+```
+
+`id` là khóa chính nên thứ tự đánh số được xác định duy nhất. `ORDER BY id` ở query ngoài bảo đảm thứ tự trả về.
+
+Đặt `EXPLAIN (ANALYZE, BUFFERS)` ngay trước `WITH` hoặc `SELECT` đầu tiên của **từng** câu đã sửa. Các câu gốc bị lỗi sẽ báo lỗi ngay cả khi thêm `EXPLAIN`.
+
+| Câu | Dấu hiệu cần so sánh trong plan |
+| --- | --- |
+| b | Hai bản có thể cùng lọc `count(*) > 100` ở node aggregate. Số đơn của từng shop được tính trước khi quyết định giữ nhóm. |
+| d | Hai bản có thể cùng đặt biểu thức `price * 0.9 < 50000` ở node quét `skus`. |
+| g | Hai bản cùng tính `max(total_amount)` theo shop rồi sắp xếp các nhóm theo giá trị đó và `shop_id`. |
+| i | Bản CTE có `WindowAgg` và có thể hiện `Run Condition: (row_number() OVER (...) <= 5)`. Bản trực tiếp có `Limit` và có thể dùng thứ tự của index khóa chính để dừng sau năm hàng. |
+
+Trên seed của lab chạy bằng PGlite (PostgreSQL 17.5), b, d và g có cùng cấu trúc plan giữa hai bản. Hai bản i cùng trả đơn có `id` từ 1 đến 5. Node `Index Scan` ở bản CTE trả 6 hàng cho `WindowAgg`, còn ở bản trực tiếp nó trả 5 hàng cho `Limit`.
+
+PostgreSQL có thể gộp CTE không đệ quy, không có tác dụng phụ và được tham chiếu một lần vào query ngoài. Vì vậy, plan của một câu có `WITH` có thể không có node `CTE Scan`. [Tài liệu PostgreSQL 18 về CTE](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION)
+
+</details>
+
 ### Bài 3 — Khi nào optimizer **không** cứu được `HAVING`
 
-Ở thực hành 4.2 bạn đã thấy PostgreSQL tự chuyển `HAVING status = 'delivered'` xuống `WHERE`. Bài này tìm giới hạn của phép "cứu" đó.
+Ở thực hành 4.2 (mục 4.4) bạn đã thấy PostgreSQL tự chuyển `HAVING status = 'delivered'` xuống `WHERE`. Bài này tìm giới hạn của phép "cứu" đó.
 
 ```sql
 -- Phiên bản A
@@ -552,9 +693,13 @@ GROUP BY shop_id HAVING count(*) FILTER (WHERE status = 'delivered') > 1000;
 
 (`count(*) FILTER (WHERE ...)` là đếm có điều kiện — học ở [module 05](./05-aggregation-and-grouping.md). Ở đây chỉ cần biết nó là một hàm tổng hợp.)
 
-<details><summary>Đáp số</summary>
+<details><summary>Lời giải chi tiết</summary>
 
-① A và B có plan giống hệt nhau: `Filter: (status = 'delivered'::text)` nằm ở `Parallel Seq Scan on orders`, cùng `Buffers`. ② Ở C, `Filter:` nằm ở node gom nhóm (`... Aggregate`), không ở node quét: cần đếm xong cả nhóm mới biết có vượt 1.000 không. Kết quả C ra **96** shop. ③ Điều kiện chỉ nhắc tới cột trong `GROUP BY` và không chứa hàm tổng hợp, nên lọc từng hàng trước hay lọc cả nhóm sau đều loại đúng những hàng đó.
+1. **A và B** đều có thể áp dụng `status = 'delivered'` ngay tại node quét `orders`. Với quét tuần tự, tìm dòng `Filter:` dưới `Seq Scan` hoặc `Parallel Seq Scan`. Nếu dùng index, điều kiện có thể hiện ở `Index Cond:`. So `Buffers` ở các node tương ứng và chạy lại để quan sát cache. `shared read` đếm lượt đọc trang chưa có trong bộ đệm dùng chung của PostgreSQL. `shared hit` đếm lượt tìm thấy trang trong bộ đệm đó. Khi hai câu dùng cùng cách quét, chúng có thể truy cập cùng số trang dù số `hit` và `read` khác nhau.
+2. **C** áp dụng điều kiện `> 1000` tại node tính kết quả tổng hợp cuối cùng, chẳng hạn `HashAggregate` hoặc `Finalize GroupAggregate`. Bộ lọc bên trong hàm đếm chỉ cho đơn đã giao đóng góp vào số đếm có điều kiện. Cột `count(*)` trong `SELECT` vẫn đếm **mọi đơn** của shop. Nếu đưa `status = 'delivered'` xuống `WHERE`, cột đó sẽ chỉ đếm đơn đã giao và kết quả có thể đổi. Trên seed của lab, C giữ **96 shop**.
+3. **Khi nào đẩy được từ bước ⑤ xuống bước ③?** Với `GROUP BY` thông thường như ở B, điều kiện phải có cùng kết quả trên mọi hàng của một nhóm và có thể đánh giá trước khi tổng hợp. Ở B, `status` là khóa nhóm nên mỗi nhóm có đúng một giá trị `status`. Lọc ở bước ③ loại toàn bộ các hàng thuộc nhóm mà bước ⑤ sẽ loại, đồng thời giữ nguyên mọi hàng của nhóm còn lại. Điều kiện tổng hợp như `count(*) > 1000` cần các hàng của cả nhóm, nên chưa thể xét ở bước ③.
+
+Trong lần chạy trên seed bằng PGlite (PostgreSQL 17.5), A và B cùng giữ **203.636 đơn** ở bước quét và trả **192 shop**. Node quét của cả hai có cùng số `shared hit`. Riêng B cần ghi và đọc trang tạm ở node `Sort` vì dữ liệu đưa vào sort có thêm cột `status`. Khi đọc plan, số trang ở node cha đã gồm số trang của các node con. [Tài liệu PostgreSQL 18 về EXPLAIN](https://www.postgresql.org/docs/18/using-explain.html#USING-EXPLAIN-ANALYZE)
 
 </details>
 
@@ -569,7 +714,7 @@ SELECT c.city,
              / nullif(count(*), 0), 2)                       AS ty_le_huy
 FROM orders o
 JOIN customers c ON c.id = o.customer_id
-WHERE o.placed_at >= now() - interval '180 days'
+WHERE o.placed_at >= (SELECT max(placed_at) FROM orders) - interval '180 days'
   AND c.city IS NOT NULL
 GROUP BY c.city
 HAVING count(*) >= 100
@@ -586,6 +731,46 @@ Hai câu hỏi thêm:
 - `nullif(count(*), 0)` để làm gì? Bỏ đi thì lỗi gì xảy ra, và **khi nào**?
 - `count(DISTINCT o.customer_id)` và `count(*)` khác nhau thế nào ở đây?
 
+<details><summary>Lời giải chi tiết</summary>
+
+Số hàng dưới đây lấy từ lần chạy seed của lab với PGlite (PostgreSQL 17.5) và múi giờ UTC. Số hàng qua bộ lọc ngày phụ thuộc vào các ngày sinh bởi seed. Hãy dùng các câu đo bên dưới để kiểm tra trên bản lab của bạn.
+
+| Bước | Số hàng hoặc nhóm | Kết quả ở bước này |
+| --- | ---: | --- |
+| ① `FROM` | 300.000 hàng | Nguồn chính là `orders o`. |
+| ② `JOIN / ON` | 300.000 hàng | Mỗi đơn ghép đúng một khách hàng vì `orders.customer_id` là khóa ngoại bắt buộc và `customers.id` là khóa chính. Các đơn của khách có `city IS NULL` vẫn còn. |
+| ③ `WHERE` | 89.679 hàng | Giữ đơn từ mốc `max(placed_at) - interval '180 days'` trở đi, kể cả đúng mốc, và loại khách thiếu thành phố. Subquery tính `max(placed_at)` trên toàn bộ `orders`. |
+| ④ `GROUP BY` | 5 nhóm | Gom theo `c.city`. Mỗi nhóm có số khách phân biệt, tổng số đơn, trung bình tiền đơn và số đơn hủy. `FILTER` giới hạn đầu vào của riêng phép đếm đơn hủy. |
+| ⑤ `HAVING` | 5 nhóm | Cả năm nhóm đều có ít nhất 100 đơn. |
+| ⑥ `WINDOW` | 5 nhóm | Query không dùng window function. |
+| ⑦ `SELECT` | 5 hàng | Mỗi nhóm thành một hàng kết quả. `round` làm tròn tiền trung bình và tỷ lệ hủy. `nullif` xử lý mẫu số, và các chỉ số nhận alias. |
+| ⑧ `DISTINCT` | 5 hàng | Query ngoài không dùng `SELECT DISTINCT`. Từ khóa `DISTINCT` bên trong `count` đã được xử lý ở bước ④. |
+| ⑨ `ORDER BY` | 5 hàng | Xếp theo `so_don` từ cao đến thấp. |
+| ⑩ `LIMIT / OFFSET` | 5 hàng | Query trả toàn bộ kết quả đã xếp. |
+
+Dùng hai câu sau để đo riêng đầu ra của bước ② và bước ③. Đọc `actual rows` ở node trên cùng của mỗi plan. Trong plan của query đầy đủ, các điều kiện `WHERE` có thể được đẩy xuống trước `JOIN`, nên node join có thể đã trả số hàng của bước ③.
+
+```sql
+EXPLAIN (ANALYZE, TIMING OFF)
+SELECT o.id, c.city
+FROM orders o
+JOIN customers c ON c.id = o.customer_id;
+
+EXPLAIN (ANALYZE, TIMING OFF)
+SELECT o.id, c.city
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE o.placed_at >= (SELECT max(placed_at) FROM orders) - interval '180 days'
+  AND c.city IS NOT NULL;
+```
+
+Bỏ tiền tố `EXPLAIN (...)` và đổi danh sách cột thành `count(*)` để đọc trực tiếp số đếm của mỗi câu. [Tài liệu PostgreSQL 18 về cách đọc số hàng trong EXPLAIN](https://www.postgresql.org/docs/18/using-explain.html#USING-EXPLAIN-ANALYZE)
+
+- **`nullif(count(*), 0)`** trả `NULL` khi mẫu số bằng 0, nên tỷ lệ cũng là `NULL`. Trong query này, mỗi nhóm theo thành phố có ít nhất một đơn và `HAVING` còn yêu cầu ít nhất 100 đơn. Bỏ `nullif` ở đây vẫn chạy. Lỗi `division by zero` có thể xảy ra với một query tổng hợp không có `GROUP BY` khi `WHERE` lọc hết dữ liệu và biểu thức chia vẫn được tính trên nhóm tổng hợp có `count(*) = 0`.
+- **`count(DISTINCT o.customer_id)`** đếm mỗi khách có đơn trong khoảng thời gian này một lần trong nhóm thành phố. **`count(*)`** đếm mọi đơn còn lại của thành phố. Một khách có ba đơn đóng góp 1 vào `so_khach` và 3 vào `so_don`.
+
+</details>
+
 ### Bài 5 — Tìm giới hạn của mental model
 
 Mental model 10 bước có chỗ nó **không** giải thích được. Tìm ít nhất một:
@@ -598,6 +783,58 @@ Gợi ý — thử nghĩ về:
 (`LATERAL` và `WITH RECURSIVE` học ở [module 06](./06-subqueries-and-ctes.md). Bài này nên làm lại sau khi học xong module đó.)
 
 Viết ra vì sao mô hình tuyến tính 10 bước chưa đủ cho những trường hợp này. **Mô hình nào cũng có giới hạn — biết giới hạn của công cụ tư duy là một phần của việc dùng nó tốt.**
+
+<details><summary>Lời giải chi tiết</summary>
+
+Mô hình 10 bước mô tả các mệnh đề trong một khối query. Với các ví dụ dưới đây, cần theo dõi thêm query con, vòng lặp hoặc tập hàng đầu vào riêng của một phép đếm.
+
+**1. `LATERAL` ở bước ② của query ngoài**
+
+```sql
+SELECT s.id AS shop_id, latest.id AS order_id
+FROM shops s
+LEFT JOIN LATERAL (
+    SELECT o.id
+    FROM orders o
+    WHERE o.shop_id = s.id
+    ORDER BY o.placed_at DESC, o.id DESC
+    LIMIT 1
+) latest ON true
+WHERE s.id IN (1, 2);
+```
+
+Về logic, query con dùng `s.id` của từng hàng bên trái để lọc đơn, rồi sắp xếp và chọn đơn mới nhất cho shop đó. Kết quả quay lại bước ② của query ngoài. `LEFT JOIN` vẫn giữ shop không có đơn, với `order_id = NULL`. Cần áp dụng thứ tự xử lý riêng cho query con trong mỗi lần xét hàng bên trái. [Tài liệu PostgreSQL 18 về LATERAL](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL)
+
+**2. `WITH RECURSIVE` có nhiều vòng**
+
+```sql
+WITH RECURSIVE numbers(n) AS (
+    VALUES (1)
+    UNION ALL
+    SELECT n + 1
+    FROM numbers
+    WHERE n < 3
+)
+SELECT n
+FROM numbers
+ORDER BY n;
+```
+
+Nhánh đầu đưa `1` vào bảng làm việc. Nhánh đệ quy đọc bảng làm việc của vòng hiện tại để sinh `2`, rồi `3`. Khi đầu vào là `3`, điều kiện `n < 3` cho kết quả rỗng và vòng lặp dừng. Query ngoài đọc nguồn `numbers` và trả ba hàng `1, 2, 3`. Thứ tự 10 bước mô tả được từng khối `SELECT`, còn vòng lặp nằm trong cách tạo nguồn `numbers`. [Tài liệu PostgreSQL 18 về truy vấn đệ quy](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-RECURSIVE)
+
+**3. `FILTER` thuộc phép tổng hợp ở bước ④**
+
+```sql
+SELECT shop_id,
+       count(*) AS so_don,
+       count(*) FILTER (WHERE status = 'delivered') AS so_don_da_giao
+FROM orders
+GROUP BY shop_id;
+```
+
+Mỗi shop có hai số đếm trên cùng một nhóm. Với shop có ba đơn, trong đó hai đơn đã giao, kết quả là `so_don = 3` và `so_don_da_giao = 2`. Nếu đặt điều kiện trạng thái ở `WHERE` bước ③, cả hai phép đếm chỉ nhận hai đơn đã giao. Shop không có đơn đã giao cũng biến mất khỏi kết quả. [Tài liệu PostgreSQL 18 về biểu thức tổng hợp](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES)
+
+</details>
 
 ### Tiêu chí tự đánh giá
 

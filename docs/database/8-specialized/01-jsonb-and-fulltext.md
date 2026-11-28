@@ -513,7 +513,7 @@ Ba lỗi hay gặp khi viết câu này, và vì sao bản trên tránh được
 
 ## 8. Khi nào Postgres đủ, khi nào cần Elasticsearch
 
-Dự án đã có tài liệu về Elasticsearch ([doc 15](../../15.%20elasticsearch-architecture-design.md), [doc 16](../../16.%20elasticsearch-implementation-guide.md)). Đây là phần giúp bạn quyết định **có thật sự cần nó không** — và câu trả lời thẳng thắn hơn bạn tưởng.
+Dự án đã có tài liệu về Elasticsearch ([thiết kế kiến trúc Elasticsearch](../../15.%20elasticsearch-architecture-design.md), [hướng dẫn triển khai Elasticsearch](../../16.%20elasticsearch-implementation-guide.md)). Đây là phần giúp bạn quyết định **có thật sự cần nó không** — và câu trả lời thẳng thắn hơn bạn tưởng.
 
 ### Postgres full-text đủ khi
 
@@ -566,6 +566,36 @@ Với `products.attributes`, viết query:
 4. Liệt kê mọi khóa xuất hiện trong `attributes` của một category, kèm số lần xuất hiện (gợi ý: `jsonb_object_keys`)
 5. Cập nhật một khóa lồng bên trong mà không ghi đè cả object (gợi ý: `jsonb_set`)
 
+<details><summary>Đáp án</summary>
+
+```sql
+SELECT id FROM products WHERE attributes @> '{"brand":"Nike"}';
+SELECT id FROM products WHERE attributes ->> 'brand' = 'Nike';
+
+SELECT attributes ->> 'brand' AS brand, count(*)
+FROM products WHERE jsonb_typeof(attributes -> 'brand') = 'string'
+GROUP BY 1;
+
+SELECT id FROM products
+WHERE CASE WHEN jsonb_typeof(attributes -> 'ram_gb') = 'number'
+           THEN (attributes ->> 'ram_gb')::numeric >= 8
+           ELSE false END;
+
+SELECT k.key, count(*)
+FROM products p
+CROSS JOIN LATERAL jsonb_object_keys(p.attributes) AS k(key)
+WHERE p.category_id = 1
+GROUP BY k.key;
+
+UPDATE products
+SET attributes = jsonb_set(attributes, '{dimensions,width}', '12'::jsonb, true)
+WHERE id = 1 AND jsonb_typeof(attributes -> 'dimensions') = 'object';
+```
+
+Hai cách tìm Nike tương đương trên dữ liệu có brand kiểu chuỗi. GIN phục vụ containment, còn phép so sánh trích chuỗi có thể dùng B-tree biểu thức. Phạm vi số nên cân nhắc cột có kiểu số hoặc index B-tree trên biểu thức số chuẩn hóa. `jsonb_set` tạo được khóa cuối khi các khóa cha đã tồn tại. [Tài liệu PostgreSQL 18 về index JSONB](https://www.postgresql.org/docs/18/datatype-json.html#JSON-INDEXING)
+
+</details>
+
 ### Bài 2 — Đo chi phí ba loại index jsonb
 
 Với 500.000 sản phẩm có `attributes`:
@@ -583,6 +613,18 @@ FROM pg_class WHERE relname IN ('a','b','c');
 Rồi đo tốc độ cho ba loại query: `@> '{"brand":"Nike"}'`, `? 'brand'`, `->>'brand' = 'Nike'`.
 
 Lập bảng 3×3. Kết luận: khi nào dùng loại nào? Và **đo cả thuế ghi**: `INSERT` 10.000 hàng với mỗi loại index.
+
+<details><summary>Đáp án</summary>
+
+| Điều kiện | GIN mặc định | GIN path_ops | B-tree biểu thức brand |
+| --- | --- | --- | --- |
+| `@>` | Hỗ trợ | Hỗ trợ | Cần query khác dùng biểu thức brand |
+| `?` | Hỗ trợ | Không hỗ trợ | Không hỗ trợ |
+| `->>'brand' = ...` | Không hỗ trợ trực tiếp | Không hỗ trợ trực tiếp | Hỗ trợ |
+
+“Hỗ trợ” là index có thể dùng cho điều kiện, còn planner có thể chọn quét bảng nếu khớp phần lớn dữ liệu. Đo insert trên các bản sao cùng dữ liệu và mỗi bản chỉ có một index ứng viên, thêm bản đối chứng không có index. So thời gian ghi, kích thước và thời gian đọc ở cùng selectivity.
+
+</details>
 
 ### Bài 3 — Full-text search tiếng Việt (⭐ bài chính doc này)
 
@@ -607,6 +649,12 @@ Với mỗi ca, `EXPLAIN (ANALYZE)` và kiểm tra GIN index có được dùng.
 
 **Câu hỏi bẫy:** tạo một sản phẩm có `description = NULL` và tìm nó bằng tên. Có ra không? Nếu không, bạn đã quên `coalesce` — sửa và hiểu vì sao.
 
+<details><summary>Đáp án</summary>
+
+Trong biểu thức tạo vector, bọc cả tên và mô tả bằng `coalesce(col, '')` trước chuẩn hóa. Dùng cùng hàm chuẩn hóa và cấu hình từ vựng khi tạo query. Với `websearch_to_tsquery` không có dấu nháy kép, hai từ thường nối AND, nên sai thứ tự vẫn khớp. Dấu nháy kép yêu cầu cụm từ. `ao thnu` cần phương án gần đúng. `áo -nam` yêu cầu từ `áo` và loại dòng có từ `nam`. Dùng kết quả 6 fixture để kiểm tra, và kiểm tra plan có dùng GIN khi đủ dữ liệu và đủ chọn lọc.
+
+</details>
+
 ### Bài 4 — Trigram
 
 - [ ] Cài `pg_trgm`, tạo GIN trigram index trên `name`
@@ -614,6 +662,12 @@ Với mỗi ca, `EXPLAIN (ANALYZE)` và kiểm tra GIN index có được dùng.
 - [ ] Cài tìm gần đúng với `similarity()`, test với 5 từ khóa gõ sai
 - [ ] Thử các ngưỡng `similarity_threshold` khác nhau (0.1 / 0.3 / 0.5) — ngưỡng nào cho kết quả tốt nhất với dữ liệu của bạn?
 - [ ] Cài chiến lược hai tầng ở mục 7 và đo latency
+
+<details><summary>Đáp án</summary>
+
+Dùng `CREATE INDEX products_name_trgm_idx ON products USING gin (name gin_trgm_ops);`. Với từ đủ dài và đủ chọn lọc, `ILIKE '%thun%'` có thể dùng bitmap scan qua index. Tìm gần đúng với `WHERE name % $1` rồi xếp `ORDER BY similarity(name, $1) DESC, id`. Dùng toán tử `%` để planner có điều kiện truy cập index. Hạ ngưỡng tăng khả năng tìm đúng từ gõ sai nhưng cũng thêm kết quả nhiễu. Đo tỷ lệ tìm đúng và latency trên cùng bộ từ thử. Nếu tìm kiếm đã chuẩn hóa dấu, index và biểu thức lọc phải cùng dùng dạng chuẩn hóa.
+
+</details>
 
 ### Bài 5 — Benchmark: khi nào Postgres hết sức
 
@@ -631,6 +685,12 @@ Rồi trả lời:
 - Với dữ liệu này, bạn đặt ngưỡng chuyển sang Elasticsearch ở đâu?
 
 Nộp kết quả vào file ADR của bạn. **Đây là cách một quyết định kiến trúc nên được ra: bằng số đo, không bằng ý kiến.**
+
+<details><summary>Đáp án</summary>
+
+Chạy cùng bộ truy vấn ở ba kích thước, với số query, warm-up và concurrency cố định. Ghi p50/p95/p99 cùng số ứng viên khớp. Query phổ biến thường phải tính rank và xếp nhiều ứng viên trước LIMIT. So số hàng ở node trước Sort với query hiếm. Ngưỡng đổi kiến trúc là mốc workload đại diện vi phạm SLO bền vững sau khi đã thử lọc, index và giới hạn hợp lý. Báo đúng mốc đo được. Nếu mọi mốc còn dưới 300 ms, chưa xác định được ngưỡng từ thí nghiệm.
+
+</details>
 
 ### Tiêu chí tự đánh giá
 
